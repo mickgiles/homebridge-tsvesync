@@ -197,8 +197,12 @@ export abstract class BaseAccessory {
       return Boolean(device.shouldPollDetailsWhenOffline());
     }
 
+    // Mirrors the V2 purifiers (LAP-V, LAP-EL), which keep reporting status while offline.
+    // The Eleva 300X (LAP-C341S) uses the same V2 API.
     const deviceType = String(device?.deviceType || '').toUpperCase();
-    return deviceType.startsWith('LAP-V') || deviceType.startsWith('LAP-EL');
+    return deviceType.startsWith('LAP-V') ||
+           deviceType.startsWith('LAP-EL') ||
+           deviceType.startsWith('LAP-C341S');
   }
 
   protected shouldSkipDeviceDetailsRefresh(device: any = this.device): boolean {

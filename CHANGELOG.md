@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Eleva 300X Air Purifier** (LAP-C341S): Add support for the Eleva 300X with four fan speeds plus sleep, Auto, Manual, and Sleep modes, PM2.5 and PM10 air quality readings, and filter life. Requires the matching tsvesync release.
+
 ## 1.7.2 (2026-11-06)
 
 ### Fixed

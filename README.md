@@ -43,6 +43,13 @@ All air purifiers are exposed as HomeKit air purifiers with the following featur
   * Air quality monitoring
   * Filter life monitoring
 
+- Eleva 300X (LAP-C341S)
+  * On/Off control
+  * Fan speed control (1-4), with Sleep as the lowest step of the speed slider
+  * Mode selection (Manual, Auto, Sleep)
+  * Air quality monitoring (PM2.5 and PM10)
+  * Filter life monitoring
+
 ### Humidifiers
 All humidifiers are exposed as HomeKit humidifiers with the following features:
 - Classic300S, Classic200S
