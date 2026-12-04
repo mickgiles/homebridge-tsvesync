@@ -71,7 +71,7 @@ export class AirQualitySensorAccessory extends BaseAccessory {
     return deviceType.includes('Core300S') || 
            deviceType.includes('Core400S') || 
            deviceType.includes('Core600S') ||
-           deviceType.includes('LAP-') ||
+           deviceType.toUpperCase().includes('LAP-') ||
            deviceType.includes('LV-PUR');
   }
 
@@ -82,7 +82,8 @@ export class AirQualitySensorAccessory extends BaseAccessory {
     // Some newer devices support PM10
     const deviceType = this.parentDevice.deviceType || '';
     return deviceType.includes('Core600S') ||
-           deviceType.includes('LAP-V');
+           deviceType.includes('LAP-V') ||
+           deviceType.toUpperCase().includes('LAP-C341S');
   }
 
   /**

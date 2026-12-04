@@ -132,6 +132,31 @@ describe('AirQualitySensorAccessory', () => {
     (platform as any).api = api;
   });
 
+  it('exposes PM10 for the Eleva 300X', async () => {
+    const device = createDevice({
+      deviceType: 'LAP-C341S-WUSZ',
+      details: { air_quality_value: 14, air_quality: 2, pm10: 31 },
+    });
+
+    const { accessoryInstance, airQualityService } = buildAccessory(device);
+
+    expect(airQualityService.getCharacteristic).toHaveBeenCalledWith('PM10Density');
+    await expect(accessoryInstance.getPM10Density()).resolves.toBe(31);
+  });
+
+  it('exposes PM10 for the Eleva 300X regardless of model type casing', async () => {
+    const device = createDevice({
+      deviceType: 'lap-c341s-wusr',
+      details: { air_quality_value: 14, air_quality: 2, pm10: 31 },
+    });
+
+    const { accessoryInstance, airQualityService } = buildAccessory(device);
+
+    expect(airQualityService.getCharacteristic).toHaveBeenCalledWith('PM10Density');
+    await expect(accessoryInstance.getPM10Density()).resolves.toBe(31);
+    expect(airQualityService.getCharacteristic).toHaveBeenCalledWith('PM2_5Density');
+  });
+
   it('configures AirQuality characteristic to expose VeSync levels', () => {
     const device = createDevice({
       getNormalizedAirQuality: jest.fn().mockReturnValue({ level: 2, label: 'good' }),

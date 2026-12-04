@@ -105,17 +105,21 @@ export class AirPurifierAccessory extends BaseAccessory {
     const extendedDevice = this.device as ExtendedVeSyncAirPurifier;
     const deviceType = extendedDevice.deviceType || '';
     
-    // AirBypass Devices: Core series, LAP-C series, Vital series
+    // AirBypass Devices: Core series, LAP-C series except the Eleva 300X (LAP-C341S), Vital series
     // Use case-insensitive check for Core series to handle 'Core300S', 'CORE300S', etc.
-    this.isAirBypassDevice = deviceType.toUpperCase().includes('CORE') || 
-                            deviceType.startsWith('LAP-C') || 
-                            deviceType.toUpperCase().includes('VITAL');
-    
-    // AirBaseV2 Devices: LAP-V series, LAP-EL series, EverestAir series
-    this.isAirBaseV2Device = deviceType.startsWith('LAP-V') || 
-                            deviceType.startsWith('LAP-EL') || 
+    const isEleva = deviceType.toUpperCase().startsWith('LAP-C341S');
+    this.isAirBypassDevice = !isEleva && (
+      deviceType.toUpperCase().includes('CORE') ||
+      deviceType.startsWith('LAP-C') ||
+      deviceType.toUpperCase().includes('VITAL')
+    );
+
+    // AirBaseV2 Devices: LAP-V series, LAP-EL series, EverestAir series, Eleva 300X (LAP-C341S)
+    this.isAirBaseV2Device = deviceType.startsWith('LAP-V') ||
+                            deviceType.startsWith('LAP-EL') ||
+                            isEleva ||
                             deviceType.toUpperCase().includes('EVERESTAIR');
-    
+
     // Air131 Devices: LV-PUR131S, LV-RH131S
     this.isAir131Device = deviceType.startsWith('LV-');
     
