@@ -1,9 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.8.0 (2026-12-04)
 
 ### Added
-- **Eleva 300X Air Purifier** (LAP-C341S): Add support for the Eleva 300X with four fan speeds plus sleep, Auto, Manual, and Sleep modes, PM2.5 and PM10 air quality readings, and filter life. Requires the matching tsvesync release.
+- **Eleva 300X Air Purifier** (LAP-C341S, [#54](https://github.com/mickgiles/homebridge-tsvesync/pull/54)): Add support for the Eleva 300X with four fan speeds plus sleep, Auto, Manual, and Sleep modes, PM2.5 and PM10 air quality readings, and filter life. The accessory drives it as a bypassV2 purifier rather than a Core `LAP-C` model, so devices without a speed hint still get four speeds.
+- **Credential Files** ([#48](https://github.com/mickgiles/homebridge-tsvesync/pull/48)): New optional `usernameFile` and `passwordFile` settings read the VeSync credentials from absolute file paths at startup (for Docker or systemd secrets). File values take precedence over inline `username`/`password`. A missing, unreadable or relative path stops plugin initialization instead of falling back to inline values. The resolved username is used for persisted-session matching, and the debug configuration log no longer prints the username.
+
+### Dependencies
+- **tsvesync**: Pin to 1.8.0 for Eleva 300X support; both packages remain on the same version.
 
 ## 1.7.2 (2026-11-06)
 
