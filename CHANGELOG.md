@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.1 (2026-12-16)
+
+### Fixed
+- Declare Node.js 26 support to clear the Homebridge compatibility warning and add Node.js 26 to CI ([#55](https://github.com/mickgiles/homebridge-tsvesync/pull/55)).
+
+### Dependencies
+- Pin `tsvesync` to 1.8.1 for matching Node.js 26 support.
+
 ## 1.8.0 (2026-12-04)
 
 ### Added
