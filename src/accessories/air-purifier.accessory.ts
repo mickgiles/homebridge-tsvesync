@@ -62,10 +62,11 @@ export class AirPurifierAccessory extends BaseAccessory {
   protected readonly device: VeSyncAirPurifier;
   private isAirBypassDevice: boolean;
   private isAirBaseV2Device: boolean;
+  private filterService!: Service;
   private isAir131Device: boolean;
-  private lastSetSpeed: number = 0; // Track the last speed we set
-  private lastSetPercentage: number = 0; // Track the last percentage we set
-  private skipNextUpdate: boolean = false; // Flag to skip the next update
+  private lastSetSpeed = 0; // Track the last speed we set
+  private lastSetPercentage = 0; // Track the last percentage we set
+  private skipNextUpdate = false; // Flag to skip the next update
 
   // Coalesced write state. HomeKit scenes and automations send Active,
   // TargetAirPurifierState and RotationSpeed in a single HAP request, and
@@ -118,7 +119,7 @@ export class AirPurifierAccessory extends BaseAccessory {
     // Vital Pet Pro (LAP-P501S)
     this.isAirBaseV2Device = deviceType.startsWith('LAP-V') ||
                             deviceType.startsWith('LAP-EL') ||
-                            deviceType.toUpperCase().startsWith('LAP-P501S') ||
+                            this.isVitalPetPro ||
                             isEleva ||
                             deviceType.toUpperCase().includes('EVERESTAIR');
 
@@ -247,7 +248,7 @@ export class AirPurifierAccessory extends BaseAccessory {
         this.platform.log.debug(`${this.device.deviceName}: Fallback hasFeature('${feature}') returned: false (explicitly disabled)`);
         return false;
         
-      case 'filter_life':
+      case 'filter_life': {
         // For air purifiers, enable filter life features based on device type patterns
         const deviceType = this.device.deviceType;
         
@@ -279,7 +280,8 @@ export class AirPurifierAccessory extends BaseAccessory {
         
         this.platform.log.debug(`${this.device.deviceName}: Fallback hasFeature('${feature}') - details.filter_life: ${JSON.stringify(filterLife)}, device.filterLife: ${extendedDevice.filterLife}, result: ${result}`);
         return result;
-        
+      }
+
       case 'fan_speed':
         this.platform.log.debug(`${this.device.deviceName}: Fallback hasFeature('${feature}') returned: true`);
         return true;
@@ -339,7 +341,7 @@ export class AirPurifierAccessory extends BaseAccessory {
     } else if (this.isAirBaseV2Device) {
       if (this.device.deviceType.includes('LAP-EL551S')) {
         return 3; // LAP-EL551S has 3 speed levels
-      } else if (this.device.deviceType.toUpperCase().includes('LAP-P501S')) {
+      } else if (this.isVitalPetPro) {
         return 3; // Vital Pet Pro has 3 speed levels
       } else {
         return 4; // LAP-V series have 4 speed levels
@@ -348,6 +350,15 @@ export class AirPurifierAccessory extends BaseAccessory {
     
     // Default to 3 for unknown devices
     return 3;
+  }
+
+  private get isVitalPetPro(): boolean {
+    return (this.device.deviceType || '').toUpperCase().startsWith('LAP-P501S');
+  }
+
+  private communicationError(): Error {
+    const hap = this.platform.api.hap;
+    return new hap.HapStatusError(hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
   }
 
   private isCore200S(): boolean {
@@ -534,20 +545,20 @@ export class AirPurifierAccessory extends BaseAccessory {
       this.platform.log.debug(`${this.device.deviceName}: Marked AirPurifier service as primary`);
     }
 
-    // **CRITICAL FIX**: Add optional characteristics FIRST before setting up handlers
-    // This ensures they persist through service configuration
-    this.platform.log.debug(`${this.device.deviceName} (${this.device.deviceType}): Pre-configuring optional characteristics`);
-    
-    // Always set up filter characteristics (like reference plugin does)
-    // The reference implementation ALWAYS registers these for ALL air purifiers
-    // This ensures they appear in HomeKit even if the device doesn't report having them initially
-    this.platform.log.debug(`${this.device.deviceName}: Setting up filter characteristics for all air purifiers`);
-    
-    // Use getCharacteristic which auto-adds if missing (like reference plugin)
-    this.service.getCharacteristic(this.platform.Characteristic.FilterChangeIndication)
+    this.filterService = this.service;
+    if (this.isVitalPetPro) {
+      // Migrate the old generic LAP accessory. HAP defines these on FilterMaintenance.
+      for (const key of [this.platform.Characteristic.FilterLifeLevel, this.platform.Characteristic.FilterChangeIndication]) {
+        if (this.service.testCharacteristic(key)) this.service.removeCharacteristic(this.service.getCharacteristic(key));
+      }
+      this.filterService = this.accessory.getService(this.platform.Service.FilterMaintenance) ||
+        this.accessory.addService(this.platform.Service.FilterMaintenance, 'Filter', 'filter');
+      this.service.addLinkedService?.(this.filterService);
+    }
+    this.filterService.getCharacteristic(this.platform.Characteristic.FilterChangeIndication)
       .onGet(this.getFilterChangeIndication.bind(this));
     
-    this.service.getCharacteristic(this.platform.Characteristic.FilterLifeLevel)
+    this.filterService.getCharacteristic(this.platform.Characteristic.FilterLifeLevel)
       .onGet(this.getFilterLifeLevel.bind(this))
       .setProps({
         minValue: 0,
@@ -641,7 +652,7 @@ export class AirPurifierAccessory extends BaseAccessory {
     
     // Clean up any existing FilterMaintenance service (from old implementation)
     const existingFilterService = this.accessory.getService(this.platform.Service.FilterMaintenance);
-    if (existingFilterService) {
+    if (existingFilterService && !this.isVitalPetPro) {
       this.platform.log.debug(`${this.device.deviceName}: Removing old FilterMaintenance service (migrating to AirPurifier service)`);
       this.accessory.removeService(existingFilterService);
     }
@@ -813,6 +824,7 @@ export class AirPurifierAccessory extends BaseAccessory {
       await this.persistDeviceState('child_lock', enabled);
     } catch (error) {
       await this.handleDeviceError('set child lock', error);
+      if (this.isVitalPetPro) throw this.communicationError();
       throw error;
     }
   }
@@ -901,7 +913,8 @@ export class AirPurifierAccessory extends BaseAccessory {
     const mode = this.resolveEffectiveMode(extended.mode || details.mode || '');
     const isSleep = mode === 'sleep';
     const isTurbo = this.hasFeature('turbo_mode') && mode === 'turbo';
-    const isOn = isSleep || details.enabled || details.deviceStatus === 'on';
+    // The Pet Pro keeps the last work mode even when powerSwitch is off.
+    const isOn = details.deviceStatus === 'on' || (!this.isVitalPetPro && (isSleep || details.enabled));
     this.service.updateCharacteristic(this.platform.Characteristic.Active, isOn ? 1 : 0);
     
     // Update current state (INACTIVE = 0, IDLE = 1, PURIFYING_AIR = 2)
@@ -1004,18 +1017,16 @@ export class AirPurifierAccessory extends BaseAccessory {
     // Air quality is now handled by separate accessories
     // No need to update AQ characteristics here
     
-    // Update filter characteristics on main service if supported
+    // Update the service holding the filter characteristics.
     if (this.hasFeature('filter_life')) {
       const filterLife = this.extractFilterLife();
       
-      // Update filter change indication on main service
-      this.service?.updateCharacteristic(
+      this.filterService.updateCharacteristic(
         this.platform.Characteristic.FilterChangeIndication,
         filterLife < 10 ? 1 : 0
       );
       
-      // Update filter life level on main service
-      this.service?.updateCharacteristic(
+      this.filterService.updateCharacteristic(
         this.platform.Characteristic.FilterLifeLevel,
         Math.min(100, Math.max(0, filterLife))
       );
@@ -1291,7 +1302,8 @@ export class AirPurifierAccessory extends BaseAccessory {
       // Update device state and characteristics
       await this.updateDeviceSpecificStates(this.device);
     } catch (error) {
-      this.handleDeviceError('set target state', error);
+      await this.handleDeviceError('set target state', error);
+      if (this.isVitalPetPro) throw this.communicationError();
     }
   }
 
@@ -1439,6 +1451,18 @@ export class AirPurifierAccessory extends BaseAccessory {
         const manualMaxNotch = totalNotches - (supportsTurbo ? 1 : 0);
         const manualNotch = Math.max(2, Math.min(manualMaxNotch, notch));
         const desiredSpeed = Math.min(max, manualNotch - 1);
+        // On the Pet Pro, setLevel already enters Manual. Sending manualMode first
+        // would restore the previous speed before applying the requested one.
+        if (this.isVitalPetPro) {
+          if (!await this.device.changeFanSpeed(desiredSpeed)) {
+            throw new Error(`Failed to set speed to ${desiredSpeed}`);
+          }
+          this.lastSetSpeed = desiredSpeed;
+          this.lastSetPercentage = echoPct;
+          this.service.updateCharacteristic(this.platform.Characteristic.RotationSpeed, echoPct);
+          this.syncTargetStateToHomeKit('manual');
+          return;
+        }
         // Ensure manual mode before speed change if necessary
         const modeNow = (extendedDevice.mode || '').toLowerCase();
         if (modeNow === 'auto' || modeNow === 'sleep' || (supportsTurbo && modeNow === 'turbo')) {
@@ -1553,7 +1577,8 @@ export class AirPurifierAccessory extends BaseAccessory {
       // Skip this to avoid overriding our UI update
       // await this.updateDeviceSpecificStates(this.device);
     } catch (error) {
-      this.handleDeviceError('set rotation speed', error);
+      await this.handleDeviceError('set rotation speed', error);
+      if (this.isVitalPetPro) throw this.communicationError();
     }
   }
 
@@ -1635,7 +1660,8 @@ export class AirPurifierAccessory extends BaseAccessory {
       
       this.platform.log.debug(`${this.device.deviceName}: Successfully turned ${isOn ? 'on' : 'off'} with immediate HomeKit feedback`);
     } catch (error) {
-      this.handleDeviceError('set active state', error);
+      await this.handleDeviceError('set active state', error);
+      if (this.isVitalPetPro) throw this.communicationError();
     }
   }
 }

@@ -30,12 +30,16 @@ All air purifiers are exposed as HomeKit air purifiers with the following featur
   * Filter life monitoring
 
 - Vital100S, Vital200S
-- Vital Pet Pro (LAP-P501S)
   * On/Off control
   * Fan speed control (1-4)
   * Mode selection (Manual, Auto, Sleep, Pet)
   * Air quality monitoring
   * Filter life monitoring
+
+- Vital Pet Pro (LAP-P501S)
+  * Power, filter life, child lock and PM2.5 monitoring
+  * Sleep at 25% and manual speeds 1–3 at 50%, 75% and 100%
+  * Auto restores the last known OdorShield profile, defaulting to Balanced
 
 - EverestAir
   * On/Off control

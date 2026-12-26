@@ -13,7 +13,8 @@
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
     "test:fan-smoke": "node scripts/tower-fan-smoke.cjs",
-    "test:dehumidifier-smoke": "node scripts/dehumidifier-smoke.cjs"
+    "test:dehumidifier-smoke": "node scripts/dehumidifier-smoke.cjs",
+    "test:vital-pet-pro-smoke": "node scripts/vital-pet-pro-smoke.cjs"
   },
   "author": {
     "name": "Mick Giles",
