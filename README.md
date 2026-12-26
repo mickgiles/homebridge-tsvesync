@@ -30,6 +30,7 @@ All air purifiers are exposed as HomeKit air purifiers with the following featur
   * Filter life monitoring
 
 - Vital100S, Vital200S
+- Vital Pet Pro (LAP-P501S)
   * On/Off control
   * Fan speed control (1-4)
   * Mode selection (Manual, Auto, Sleep, Pet)

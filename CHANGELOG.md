@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Vital Pet Pro Air Purifier** (LAP-P501S): The model was logged as an unknown device class and shown as off while running. It is now driven as a bypassV2 purifier with three fan speeds and sleep mode. Requires the matching `tsvesync` release that maps `LAP-P501S`.
+
 ## 1.9.0 (2026-12-25)
 
 ### Added

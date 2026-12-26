@@ -114,9 +114,11 @@ export class AirPurifierAccessory extends BaseAccessory {
       deviceType.toUpperCase().includes('VITAL')
     );
 
-    // AirBaseV2 Devices: LAP-V series, LAP-EL series, EverestAir series, Eleva 300X (LAP-C341S)
+    // AirBaseV2 Devices: LAP-V series, LAP-EL series, EverestAir series, Eleva 300X (LAP-C341S),
+    // Vital Pet Pro (LAP-P501S)
     this.isAirBaseV2Device = deviceType.startsWith('LAP-V') ||
                             deviceType.startsWith('LAP-EL') ||
+                            deviceType.toUpperCase().startsWith('LAP-P501S') ||
                             isEleva ||
                             deviceType.toUpperCase().includes('EVERESTAIR');
 
@@ -337,6 +339,8 @@ export class AirPurifierAccessory extends BaseAccessory {
     } else if (this.isAirBaseV2Device) {
       if (this.device.deviceType.includes('LAP-EL551S')) {
         return 3; // LAP-EL551S has 3 speed levels
+      } else if (this.device.deviceType.toUpperCase().includes('LAP-P501S')) {
+        return 3; // Vital Pet Pro has 3 speed levels
       } else {
         return 4; // LAP-V series have 4 speed levels
       }
