@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Levoit Dehumidifier** (LDH-H251S): New dehumidifier accessory with power, current and target humidity (35-70%), a Ventilation Mode switch, display, child lock and filter life. Requires the matching `tsvesync` release that adds `VeSyncDehumidifier`.
+
 ## 1.8.1 (2026-12-16)
 
 ### Fixed

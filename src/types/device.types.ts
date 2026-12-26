@@ -88,6 +88,24 @@ export interface VeSyncAirPurifier extends VeSyncDeviceWithPower, VeSyncDeviceWi
 
 export interface VeSyncHumidifier extends VeSyncDeviceWithPower, VeSyncDeviceWithSpeed, VeSyncDeviceWithHumidity, VeSyncDeviceWithControls {}
 
+export interface VeSyncDehumidifier extends VeSyncDeviceWithPower {
+  humidity: number;
+  targetHumidity: number;
+  mode: string;
+  /** True while the compressor is actively removing moisture. */
+  isDehumidifying?: boolean;
+  humidityRange?: { min: number; max: number };
+  filterLife?: number;
+  childLock?: boolean;
+  displayEnabled?: boolean;
+  hasFeature?(feature: string): boolean;
+  getSupportedModes?(): ReadonlyArray<string>;
+  setHumidity(value: number): Promise<boolean>;
+  setMode(mode: string): Promise<boolean>;
+  setChildLock?(enabled: boolean): Promise<boolean>;
+  setDisplay?(enabled: boolean): Promise<boolean>;
+}
+
 export interface VeSyncFan extends VeSyncDeviceWithPower, VeSyncDeviceWithSpeed {
   oscillationState: boolean;
   childLock: boolean;

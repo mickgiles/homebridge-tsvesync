@@ -109,6 +109,12 @@ All outlets are exposed as HomeKit outlets with the following features:
   * On/Off control
   * Basic energy usage tracking
 
+### Dehumidifiers
+- LDH-H251S Series
+  - LDH-H251S-WUS
+
+Dehumidifiers appear in HomeKit as a dehumidifier with power, current humidity and a target humidity of 35-70%. The tile shows Dehumidifying while the compressor runs and Idle once the target is reached. A Ventilation Mode switch runs the fan without dehumidifying; turning it off returns to Auto. Display and child lock are exposed, and filter life is reported with a change-filter alert at 10%. Fan level, tank status and temperature are not exposed yet.
+
 ### Tower Fans
 - LTF-F422S Series
   * On/Off control
