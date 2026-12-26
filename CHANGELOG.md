@@ -1,9 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.9.1 (2026-12-25)
 
 ### Fixed
-- **Vital Pet Pro Air Purifier** (LAP-P501S): The model was logged as an unknown device class and shown as off while running. It is now driven as a bypassV2 purifier with three fan speeds and sleep mode. Requires the matching `tsvesync` release that maps `LAP-P501S`.
+- **Vital Pet Pro** ([#57](https://github.com/mickgiles/homebridge-tsvesync/pull/57)) now shows the correct power and mode in HomeKit. The LAP-P501S supports Auto with OdorShield, Sleep at 25% and three manual speeds at 50%, 75% and 100%.
+- Send rapid speed changes in order, report rejected commands to HomeKit and move filter information on cached Pet Pro accessories to a linked Filter Maintenance service.
+
+### Dependencies
+- Pin `tsvesync` to 1.9.1 for the matching Vital Pet Pro fixes.
 
 ## 1.9.0 (2026-12-25)
 
