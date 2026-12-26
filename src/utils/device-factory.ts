@@ -63,7 +63,7 @@ export class DeviceFactory {
   }
 
   private static isDehumidifier(deviceType: string): boolean {
-    return deviceType.startsWith('LDH-');
+    return deviceType.startsWith('LDH-H251S');
   }
 
   private static isFan(deviceType: string): boolean {

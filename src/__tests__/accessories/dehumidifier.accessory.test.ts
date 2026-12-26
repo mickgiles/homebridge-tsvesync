@@ -21,7 +21,7 @@ const createService = () => {
         onGet: (fn: Handler) => { entry(key).get = fn; return stub; },
         onSet: (fn: Handler) => { entry(key).set = fn; return stub; },
         setProps: (props: any) => { entry(key).props = props; return stub; },
-        updateValue: jest.fn(() => stub),
+        updateValue: jest.fn(value => { service.values.set(key, value); return stub; }),
       };
       return stub;
     }),

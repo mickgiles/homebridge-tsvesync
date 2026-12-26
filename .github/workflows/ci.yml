@@ -60,3 +60,5 @@ jobs:
         run: npm test -- --runInBand
       - name: Offline Homebridge smoke test
         run: npm run test:fan-smoke
+      - name: Offline dehumidifier smoke test
+        run: npm run test:dehumidifier-smoke

@@ -39,15 +39,30 @@ export class DehumidifierAccessory extends BaseAccessory {
 
   private get targetHumidity(): number {
     const { min, max } = this.humidityRange;
-    return Math.max(min, Math.min(max, this.device.targetHumidity || min));
+    const target = this.device.targetHumidity;
+    return target >= min && target <= max ? target : Number.NaN;
   }
 
   private get currentHumidity(): number {
-    return Math.max(0, Math.min(100, this.device.humidity ?? 0));
+    const value = this.device.humidity;
+    return value >= 0 && value <= 100 ? value : Number.NaN;
   }
 
   private get filterLife(): number {
-    return Math.max(0, Math.min(100, this.device.filterLife ?? 0));
+    const value = this.device.filterLife;
+    return value !== undefined && value >= 0 && value <= 100 ? value : Number.NaN;
+  }
+
+  private reading(value: number): number | Error {
+    if (Number.isFinite(value)) return value;
+    const hap = this.platform.api.hap;
+    return new hap.HapStatusError(hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+  }
+
+  private readValue(value: number): number {
+    const result = this.reading(value);
+    if (result instanceof Error) throw result;
+    return result;
   }
 
   private supports(feature: string): boolean {
@@ -71,6 +86,7 @@ export class DehumidifierAccessory extends BaseAccessory {
     this.service = this.accessory.getService(this.platform.Service.HumidifierDehumidifier) ||
       this.accessory.addService(this.platform.Service.HumidifierDehumidifier);
 
+    this.service.setPrimaryService?.();
     this.setupCharacteristic(c.Name, async () => this.sanitizedDeviceName);
     this.setupCharacteristic(c.Active, async () => this.isOn ? 1 : 0, value => this.enqueue(async () => {
       const on = Number(value) === 1;
@@ -78,15 +94,21 @@ export class DehumidifierAccessory extends BaseAccessory {
       this.requireSuccess(on ? await this.device.turnOn() : await this.device.turnOff(), on ? 'turn on' : 'turn off');
     }));
     this.setupCharacteristic(c.CurrentHumidifierDehumidifierState, async () => this.currentState);
-    // Dehumidify is the only target state this device has.
+    // HAP validates the initial zero values when setProps narrows the allowed range.
+    this.service.getCharacteristic(c.TargetHumidifierDehumidifierState)
+      .updateValue(c.TargetHumidifierDehumidifierState.DEHUMIDIFIER);
     this.setupCharacteristic(c.TargetHumidifierDehumidifierState,
       async () => c.TargetHumidifierDehumidifierState.DEHUMIDIFIER,
       async () => undefined,
       { validValues: [c.TargetHumidifierDehumidifierState.DEHUMIDIFIER] });
-    this.setupCharacteristic(c.CurrentRelativeHumidity, async () => this.currentHumidity);
+    this.setupCharacteristic(c.CurrentRelativeHumidity, async () => this.readValue(this.currentHumidity));
 
     const { min, max } = this.humidityRange;
-    this.setupCharacteristic(c.RelativeHumidityDehumidifierThreshold, async () => this.targetHumidity,
+    const threshold = this.service.getCharacteristic(c.RelativeHumidityDehumidifierThreshold);
+    if (Number(threshold.value) < min || Number(threshold.value) > max) {
+      threshold.updateValue(Number.isFinite(this.targetHumidity) ? this.targetHumidity : min);
+    }
+    this.setupCharacteristic(c.RelativeHumidityDehumidifierThreshold, async () => this.readValue(this.targetHumidity),
       value => this.enqueue(async () => {
         const target = Math.max(min, Math.min(max, Math.round(Number(value))));
         this.requireSuccess(await this.device.setHumidity(target), 'set target humidity');
@@ -116,12 +138,13 @@ export class DehumidifierAccessory extends BaseAccessory {
     if (this.supports('filter_life')) {
       const filter = this.accessory.getService(this.platform.Service.FilterMaintenance) ||
         this.accessory.addService(this.platform.Service.FilterMaintenance, 'Filter', 'filter');
-      this.setupCharacteristic(c.FilterChangeIndication, async () => this.filterChangeIndication, undefined, undefined, filter);
-      this.setupCharacteristic(c.FilterLifeLevel, async () => this.filterLife, undefined, undefined, filter);
+      this.setupCharacteristic(c.FilterChangeIndication, async () => this.readValue(this.filterChangeIndication), undefined, undefined, filter);
+      this.setupCharacteristic(c.FilterLifeLevel, async () => this.readValue(this.filterLife), undefined, undefined, filter);
     }
   }
 
   private get filterChangeIndication(): number {
+    if (!Number.isFinite(this.filterLife)) return Number.NaN;
     const indication = this.platform.Characteristic.FilterChangeIndication;
     return this.filterLife <= FILTER_CHANGE_THRESHOLD ? indication.CHANGE_FILTER : indication.FILTER_OK;
   }
@@ -131,16 +154,16 @@ export class DehumidifierAccessory extends BaseAccessory {
     this.updateCharacteristicValue(c.Active, this.isOn ? 1 : 0);
     this.updateCharacteristicValue(c.CurrentHumidifierDehumidifierState, this.currentState);
     this.updateCharacteristicValue(c.TargetHumidifierDehumidifierState, c.TargetHumidifierDehumidifierState.DEHUMIDIFIER);
-    this.updateCharacteristicValue(c.CurrentRelativeHumidity, this.currentHumidity);
-    this.updateCharacteristicValue(c.RelativeHumidityDehumidifierThreshold, this.targetHumidity);
+    this.service.getCharacteristic(c.CurrentRelativeHumidity).updateValue(this.reading(this.currentHumidity));
+    this.service.getCharacteristic(c.RelativeHumidityDehumidifierThreshold).updateValue(this.reading(this.targetHumidity));
     if (this.supports('child_lock') && this.device.setChildLock) {
       this.updateCharacteristicValue(c.LockPhysicalControls, this.device.childLock ? 1 : 0);
     }
     this.findSwitch('ventilation-mode')?.updateCharacteristic(c.On, this.isOn && this.device.mode === 'ventilation');
     this.findSwitch('display')?.updateCharacteristic(c.On, Boolean(this.device.displayEnabled));
     const filter = this.accessory.getService(this.platform.Service.FilterMaintenance);
-    filter?.updateCharacteristic(c.FilterChangeIndication, this.filterChangeIndication);
-    filter?.updateCharacteristic(c.FilterLifeLevel, this.filterLife);
+    filter?.getCharacteristic(c.FilterChangeIndication).updateValue(this.reading(this.filterChangeIndication));
+    filter?.getCharacteristic(c.FilterLifeLevel).updateValue(this.reading(this.filterLife));
   }
 
   protected getDeviceCapabilities(): DeviceCapabilities {

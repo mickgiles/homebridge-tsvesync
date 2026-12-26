@@ -226,13 +226,16 @@ const createRateLimitedProxy = (target: any, rateLimiter: RateLimiter, deviceId?
       
       // Return a proxied async function that applies rate limiting
       return async function(...args: any[]) {
-        // Fan controls must reach the device on every write. Reusing the cached
+        // Fan and dehumidifier controls must reach the device on every write. Reusing the cached
         // result for on -> off -> on acknowledges the last on without sending it.
         const fanWrite = String(target.deviceType ?? '').startsWith('LTF-F422') && [
           'turnOn', 'turnOff', 'toggleSwitch', 'setMode', 'changeFanSpeed',
           'setOscillation', 'setDisplay', 'setMute', 'setTimer', 'clearTimer'
         ].includes(methodName);
-        if (fanWrite) {
+        const dehumidifierWrite = String(target.deviceType ?? '').startsWith('LDH-H251S') && [
+          'turnOn', 'turnOff', 'toggleSwitch', 'setMode', 'changeFanSpeed', 'setHumidity', 'setDisplay', 'setChildLock'
+        ].includes(methodName);
+        if (fanWrite || dehumidifierWrite) {
           if (!await rateLimiter.rateLimit(methodName)) return null;
           return value.apply(target, args);
         }
