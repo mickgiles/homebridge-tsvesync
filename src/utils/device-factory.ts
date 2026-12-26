@@ -4,6 +4,7 @@ import { VeSyncBaseDevice } from 'tsvesync';
 import { AirPurifierAccessory } from '../accessories/air-purifier.accessory';
 import { HumidifierAccessory } from '../accessories/humidifier.accessory';
 import { FanAccessory } from '../accessories/fan.accessory';
+import { DehumidifierAccessory } from '../accessories/dehumidifier.accessory';
 import { LightAccessory } from '../accessories/light.accessory';
 import { OutletAccessory } from '../accessories/outlet.accessory';
 import { SwitchAccessory } from '../accessories/switch.accessory';
@@ -12,6 +13,7 @@ import { AirQualitySensorAccessory } from '../accessories/air-quality-sensor.acc
 import {
   VeSyncAirPurifier,
   VeSyncHumidifier,
+  VeSyncDehumidifier,
   VeSyncFan,
   VeSyncBulb,
   VeSyncDimmerSwitch,
@@ -60,6 +62,10 @@ export class DeviceFactory {
            this.modelMatches(deviceType, HUMIDIFIER_MODELS);
   }
 
+  private static isDehumidifier(deviceType: string): boolean {
+    return deviceType.startsWith('LDH-');
+  }
+
   private static isFan(deviceType: string): boolean {
     return deviceType.startsWith('LTF-') || 
            this.modelMatches(deviceType, FAN_MODELS);
@@ -96,6 +102,11 @@ export class DeviceFactory {
     // Humidifiers
     if (this.isHumidifier(deviceType)) {
       return new HumidifierAccessory(platform, accessory, device as VeSyncHumidifier);
+    }
+
+    // Dehumidifiers
+    if (this.isDehumidifier(deviceType)) {
+      return new DehumidifierAccessory(platform, accessory, device as unknown as VeSyncDehumidifier);
     }
 
     // Fans
@@ -137,6 +148,10 @@ export class DeviceFactory {
 
     if (this.isHumidifier(type)) {
       return Categories.AIR_HUMIDIFIER;
+    }
+
+    if (this.isDehumidifier(type)) {
+      return Categories.AIR_DEHUMIDIFIER;
     }
 
     if (this.isFan(type)) {
