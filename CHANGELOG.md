@@ -1,9 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.9.0 (2026-12-25)
 
 ### Added
-- **Levoit Dehumidifier** (LDH-H251S): New dehumidifier accessory with power, current and target humidity (35-70%), a Ventilation Mode switch, display, child lock and filter life. Requires the matching `tsvesync` release that adds `VeSyncDehumidifier`.
+- **Levoit LDH-H251S-WUS** ([#56](https://github.com/mickgiles/homebridge-tsvesync/pull/56)) appears in HomeKit as a dehumidifier with power, current humidity, a 35–70% target, compressor activity, child lock, display and filter life. Turn on Ventilation Mode to run the fan alone and turn it off to return to Auto.
+- Dehumidifier controls send rapid HomeKit changes in order. Unavailable readings no longer appear as zero or trigger a change-filter alert.
+
+### Dependencies
+- Pin `tsvesync` to 1.9.0 for dehumidifier discovery and control.
 
 ## 1.8.1 (2026-12-16)
 
