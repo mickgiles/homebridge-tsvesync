@@ -1,9 +1,4 @@
-/**
- * This is the name of the platform that users will use to register the plugin in the Homebridge config.json
- */
+/** Platform alias in config.json. Unchanged since 1.x. */
 export const PLATFORM_NAME = 'TSVESyncPlatform';
-
-/**
- * This must match the name of your plugin as defined the package.json
- */
-export const PLUGIN_NAME = 'homebridge-tsvesync'; 
+/** Must match the package name. */
+export const PLUGIN_NAME = 'homebridge-tsvesync';

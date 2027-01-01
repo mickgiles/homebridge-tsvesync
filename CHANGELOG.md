@@ -1,5 +1,73 @@
 # Changelog
 
+## 2.0.0-beta.1 (2027-01-01)
+
+homebridge-tsvesync has been rewritten on top of tsvesync 2.0, a port of [pyvesync](https://github.com/webdjoe/pyvesync) 3.7.0. Existing configurations, sessions and accessories carry over. See [Upgrading from 1.x](https://github.com/mickgiles/homebridge-tsvesync/tree/beta#upgrading-from-1x) in the README.
+
+### Breaking Changes
+- **Humidifier Mode Mapping**: On every humidifier, HomeKit's Humidify mode now selects the mode that follows your target humidity, and HomeKit's Auto mode selects Manual. The Home app shows the humidity slider only in Humidify. In 1.x this was reversed on all models except the Dual 200S, so scenes and automations that set a humidifier mode need updating. Set the new `legacyHumidifierModes` option to `true` to swap the mapping back on all humidifiers. On the Superior 6000S the target mode is now Humidity, and the unit's own Auto mode has a separate switch.
+- **Minimum Versions**: Requires Node.js 22.12 or later (22, 24 or 26) and Homebridge 1.8.0 or later. Support for Node.js 18 and 20 and Homebridge 1.6 and 1.7 is dropped.
+- **Update Interval**: `updateInterval` defaults to 120 seconds and accepts 120 to 3600. Lower values are raised to 120, the minimum 1.x already enforced at runtime, and higher values are lowered to 3600.
+- **Removed Settings**: `retry` and `quotaManagement.priorityMethods` are no longer used and are ignored. Commands are always sent, even after the daily quota is used up.
+- **Filter Maintenance Service**: Filter life and the change-filter alert on air purifiers moved from the Air Purifier service to a linked Filter Maintenance service, as the Vital Pet Pro already did. Automations that used the old characteristics need to be recreated.
+- **LV-PUR131S Controls**: The unverified child lock control and the PM2.5 reading, which the device never reported, are removed. The library also drops its unverified timer commands. Sleep is now the lowest step of the speed slider, which moves the three fan levels to 50%, 75% and 100%.
+- **Unlisted Models**: Unknown models are no longer assigned a driver by a broad prefix such as `LAP`, `LUH` or `ESL`. They are skipped and noted in the log. Regional variants of a listed model still match. Accessories created by the old guesswork show No Response until removed.
+- **Exclusion Rules Take Effect**: `exclude.type` and product names in `exclude.model`, such as `LV600S`, now match devices. Rules left over from 1.x that never matched will remove those accessories.
+- **Unavailable Readings Removed**: The PM10 reading on the Core 600S and Vital 100S and 200S, and the empty air quality accessory on LAP-C201S and LAP-C202S purifiers, are removed.
+- **Color Temperature Range**: Bulbs offer 154–370 mireds (6500–2700 K) instead of 140–500. Scenes saved with a value outside the new range need to be saved again.
+
+### Added
+- **New Devices**: The Levoit Aura thermostat, the LPF-R432S pedestal fan, the Sprout Air, Vital Pet and Eleva 500X purifiers, the Sprout and LUH-A603S humidifiers, and WHOG, BSDOG, WYLDR and other smart plugs. More regional variants of existing models are recognized.
+- **Two-Factor Authentication**: The new `homebridge-tsvesync login` command signs in with an email, authenticator or backup code and marks the installation as trusted. The running plugin picks up the session without a restart.
+- **Optional Controls**: The `extras` setting turns groups of controls on or off: display, timer, night light, energy readings, auto preferences, warm mist, extra modes, device settings, sensors and filter reset.
+- **Energy Monitoring**: Opt-in Eve-compatible power, total energy, voltage and current readings on outlets that measure them, with load sensing for the in-use status.
+- **Humidifier Controls**: Night lights, including color lights, appear on models that have them. The Superior 6000S and Sprout also get child lock, filter life and temperature. Warm mist, Sleep Mode, Auto Stop and Auto Dry are available as opt-in controls.
+- **Purifier Controls**: Carbon filter life on Eleva models, PM10 on the Everest Air, and temperature, humidity and CO2 on the Sprout Air. Opt-in controls cover the display, timer, Core 200S night light, auto preferences, OdorShield profiles, light detection, buzzer, quiet period, auto clean and filter reset.
+- **Other Opt-In Controls**: Timers on many devices, Mute on the tower fan, the ESW15 night light, and the ESWD16 indicator light and backlight.
+- **Combined Air Quality**: Set `separateAirQuality` to `false` to show air quality on the purifier accessory.
+- **Removing Missing Devices**: `removeMissingAfterDays` removes accessories after their device has been gone for a set number of days. The warning for a missing device now includes the ID to exclude.
+- **Firmware Versions**: Accessory details show the device's firmware version when VeSync provides it.
+- **Device List**: A generated [list of supported devices](https://github.com/mickgiles/homebridge-tsvesync/blob/beta/docs/DEVICES.md) shows the default and opt-in controls for every model.
+
+### Changed
+- **Capability-Based Accessories**: Each accessory builds its controls from what the library reports for the model, so new models work without model-specific plugin code.
+- **Offline Devices**: Devices that are offline, missing or unreachable show No Response. Offline devices are polled less often.
+- **Login Recovery**: The plugin stops after a rejected password, an invalid username or a region conflict, waits an hour after an account lockout, waits for two-factor sign-in, and retries other failures with increasing delays. It recovers on its own after an outage.
+- **Rate Limiting**: Every request counts toward the daily quota. Requests are spaced out, and the plugin backs off when VeSync reports a rate limit.
+- **Command Handling**: Commands for one device run in order, and changes sent together in a scene are combined on every device type. Commands that take longer than 8.5 seconds finish in the background.
+- **Humidity Targets**: The target slider spans 0–100% so the Home app displays it correctly, and values are limited to each model's range. Setting a target selects the mode that uses it, and changing the mist level selects Manual, except on an LV600S that is following a target.
+- **Humidifier Power**: Turning a humidifier on keeps its current mode. The tile shows Idle when the target is reached, the tank is empty or a drying cycle is running.
+- **Delayed Status**: Values you set on purifiers and humidifiers are kept while VeSync still reports old status, for up to 200 seconds on models where that delay is known.
+- **Fans**: The speed slider keeps its position while the fan is off, so turning it on resumes the previous speed and mode.
+- **Bulbs**: Dimming keeps the current color. The ESL100MC's white mode is available as a fixed color temperature. Bulbs in white mode report a matching color to HomeKit.
+- **Exclusions**: `exclude.type` accepts `dehumidifier`, `thermostat` and common aliases. `exclude.id` can name one socket of a multi-socket plug and works before login.
+- **Settings Form**: The password is masked in the Homebridge UI.
+
+### Fixed
+- Failed commands are reported to HomeKit on all devices.
+- Quick repeated commands, such as on, off and on again, are no longer dropped, and both sockets of a dual outlet respond to the same scene.
+- A failed status or device list request no longer resets readings or undoes recent changes.
+- One failed re-login no longer stops updates until Homebridge restarts.
+- Removing a custom `apiUrl` takes effect on the next start.
+- Powered-off purifiers left in Sleep no longer show as on, and missing data no longer triggers a change-filter alert or an Excellent air quality reading.
+- The Pet Mode switch and the Everest Air slider stay in sync after speed changes.
+- Humidifier mist levels use each model's full range, and the mist and target sliders show the right values on all models.
+- Bulb brightness, color and color temperature are read and written correctly, and 0% brightness turns the light off.
+- In scenes, fan oscillation and timers are applied after power. Expired timers turn off on time.
+- The dehumidifier refreshes its status shortly after a power or mode change.
+- Device names keep accents and non-Latin scripts and are limited to HomeKit's 64 characters.
+- Shutdown no longer leaves timers running.
+
+### Removed
+- The `scripts/vesync-auth-test.sh` diagnostic script, which could print session tokens. Use `homebridge-tsvesync login` and `debug` instead.
+- The `axios`, `dotenv` and `js-yaml` dependencies.
+
+### Tests
+- An offline `node:test` suite runs real drivers and real HomeKit services against a simulated VeSync cloud, including upgrades from a 1.x accessory cache. `node scripts/smoke.mjs` checks the plugin in a running Homebridge.
+
+### Dependencies
+- Pin `tsvesync` to 2.0.0-beta.1. It is now the only runtime dependency.
+
 ## 1.9.1 (2026-12-25)
 
 ### Fixed

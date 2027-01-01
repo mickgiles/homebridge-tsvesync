@@ -3,30 +3,26 @@ name: CI
 on:
   pull_request:
   push:
-    branches:
-      - main
+    branches: [main, beta]
 
 permissions:
   contents: read
 
 jobs:
   validate:
-    name: Node ${{ matrix.node-version }}
+    name: Node ${{ matrix.node-version }}, Homebridge ${{ matrix.homebridge }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        node-version:
-          - 18.20.4
-          - 20.15.1
-          - 22
-          - 24
-          - 26
+        node-version: [22, 24, 26]
+        homebridge: ['2']
+        include:
+          - node-version: 22
+            homebridge: '1.8'
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v6
-      - name: Set up Node.js
-        uses: actions/setup-node@v6
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: ${{ matrix.node-version }}
       - name: Check out companion library
@@ -43,24 +39,22 @@ jobs:
             git fetch --depth=1 origin "$COMPANION_BRANCH"
             git checkout --detach FETCH_HEAD
           fi
-          npm install
+          npm ci --ignore-scripts
           npm run build
-          npm run test:tower-fan
-          npm pack --pack-destination "$RUNNER_TEMP"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
       - name: Install dependencies
         run: |
           version=$(node -p 'require("./package.json").dependencies.tsvesync')
           test "$(node -p 'require("./.companion-tsvesync/package.json").version')" = "$version"
-          npm install --no-save --package-lock=false "$RUNNER_TEMP/tsvesync-$version.tgz"
-      - name: Lint
-        run: npm run lint
-      - name: Build
-        run: npm run build
-      - name: Test
-        run: npm test -- --runInBand
-      - name: Offline Homebridge smoke test
-        run: npm run test:fan-smoke
-      - name: Offline dehumidifier smoke test
-        run: npm run test:dehumidifier-smoke
-      - name: Offline Vital Pet Pro smoke test
-        run: npm run test:vital-pet-pro-smoke
+          npm install --ignore-scripts --no-save --package-lock=false "$RUNNER_TEMP/tsvesync-$version.tgz"
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Install Homebridge 1.x
+        if: matrix.homebridge == '1.8'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/hb1" --ignore-scripts homebridge@1.8.0
+          echo "HOMEBRIDGE_ROOT=$RUNNER_TEMP/hb1/node_modules/homebridge" >> "$GITHUB_ENV"
+      - run: npm test
+      - run: npm run docs:devices -- --check
+      - run: npm run test:smoke

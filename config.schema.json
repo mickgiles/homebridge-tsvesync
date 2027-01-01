@@ -2,7 +2,7 @@
   "pluginAlias": "TSVESyncPlatform",
   "pluginType": "platform",
   "singular": true,
-  "headerDisplay": "Homebridge plugin for VeSync devices including Levoit air purifiers humidifiers and Etekcity smart outlets.",
+  "headerDisplay": "Homebridge plugin for VeSync devices, including Levoit air purifiers, humidifiers, dehumidifiers and fans, and Etekcity outlets, switches and bulbs. If your account uses two-factor authentication, save these settings and then run `homebridge-tsvesync login` in the Homebridge UI terminal (or after `sudo hb-shell` on apt installs). The exact command is also printed in the Homebridge log.",
   "footerDisplay": "For help please visit the [GitHub repository](https://github.com/mickgiles/homebridge-tsvesync).",
   "schema": {
     "type": "object",
@@ -21,7 +21,10 @@
       "password": {
         "title": "VeSync Password",
         "type": "string",
-        "description": "Your VeSync account password"
+        "description": "Your VeSync account password",
+        "x-schema-form": {
+          "type": "password"
+        }
       },
       "usernameFile": {
         "title": "VeSync Username File",
@@ -33,32 +36,17 @@
         "type": "string",
         "description": "Absolute path to a runtime password file. Takes precedence over password."
       },
-      "updateInterval": {
-        "title": "Update Interval",
-        "type": "integer",
-        "default": 30,
-        "minimum": 10,
-        "maximum": 600,
-        "description": "How often to update device status (in seconds)"
-      },
-      "debug": {
-        "title": "Debug Mode",
-        "type": "boolean",
-        "default": false,
-        "description": "Enable debug logging"
-      },
-      "apiUrl": {
-        "title": "API URL",
-        "type": "string",
-        "description": "Custom VeSync API URL (advanced users only)"
-      },
       "countryCode": {
         "title": "Country Code",
         "type": "string",
         "default": "US",
-        "description": "Your country code (required for proper authentication). Select your actual country.",
+        "description": "Country of your VeSync account. The actual region is detected when signing in.",
         "enum": [
-          "DZ", "AR", "AU", "AT", "BH", "BY", "BE", "BO", "BR", "BG", "CA", "CL", "CN", "CO", "HR", "CZ", "DK", "EC", "EG", "EE", "FI", "FR", "DE", "GR", "HK", "HU", "IS", "IN", "ID", "IE", "IL", "IT", "JP", "JO", "KZ", "KE", "KW", "LV", "LB", "LT", "MY", "MX", "MA", "NL", "NZ", "NG", "NO", "OM", "PY", "PE", "PH", "PL", "PT", "QA", "RO", "RU", "SA", "SG", "SK", "SI", "ZA", "KR", "ES", "SE", "CH", "TW", "TH", "TN", "TR", "UA", "AE", "GB", "US", "UY", "UZ", "VE", "VN"
+          "DZ", "AR", "AU", "AT", "BH", "BY", "BE", "BO", "BR", "BG", "CA", "CL", "CN", "CO", "HR", "CZ",
+          "DK", "EC", "EG", "EE", "FI", "FR", "DE", "GR", "HK", "HU", "IS", "IN", "ID", "IE", "IL", "IT",
+          "JP", "JO", "KZ", "KE", "KW", "LV", "LB", "LT", "MY", "MX", "MA", "NL", "NZ", "NG", "NO", "OM",
+          "PY", "PE", "PH", "PL", "PT", "QA", "RO", "RU", "SA", "SG", "SK", "SI", "ZA", "KR", "ES", "SE",
+          "CH", "TW", "TH", "TN", "TR", "UA", "AE", "GB", "US", "UY", "UZ", "VE", "VN"
         ],
         "x-schema-form": {
           "type": "select",
@@ -143,6 +131,218 @@
           ]
         }
       },
+      "updateInterval": {
+        "title": "Update Interval",
+        "type": "integer",
+        "default": 120,
+        "minimum": 120,
+        "maximum": 3600,
+        "description": "How often to update device status, in seconds (120 to 3600)",
+        "x-schema-form": {
+          "type": "number"
+        }
+      },
+      "debug": {
+        "title": "Debug Mode",
+        "type": "boolean",
+        "default": false,
+        "description": "Enable debug logging"
+      },
+      "apiUrl": {
+        "title": "API URL",
+        "type": "string",
+        "description": "Custom VeSync API URL starting with http:// or https:// (advanced users only)"
+      },
+      "separateAirQuality": {
+        "title": "Separate Air Quality Sensor",
+        "type": "boolean",
+        "default": true,
+        "description": "Show air quality as its own accessory. Turn off to include it in the air purifier accessory."
+      },
+      "legacyHumidifierModes": {
+        "title": "Legacy Humidifier Modes",
+        "type": "boolean",
+        "default": false,
+        "description": "Map HomeKit's Auto to the humidifier's auto mode, as version 1 did on most models. The Home app hides the humidity slider in that mode."
+      },
+      "removeMissingAfterDays": {
+        "title": "Remove Missing Devices After (days)",
+        "type": "integer",
+        "default": 0,
+        "minimum": 0,
+        "maximum": 3650,
+        "description": "Remove accessories whose device has been missing from your VeSync account for this many days. 0 keeps them forever.",
+        "x-schema-form": {
+          "type": "number"
+        }
+      },
+      "extras": {
+        "title": "Optional Controls",
+        "type": "object",
+        "description": "Turn optional controls on or off for all devices. \"Device default\" keeps the usual setting for each kind of device.",
+        "properties": {
+          "display": {
+            "title": "Display",
+            "type": "string",
+            "description": "Display on/off switch",
+            "enum": ["default", "on", "off"],
+            "default": "default",
+            "required": true,
+            "x-schema-form": {
+              "type": "select",
+              "titleMap": [
+                { "value": "default", "name": "Device default" },
+                { "value": "on", "name": "On" },
+                { "value": "off", "name": "Off" }
+              ]
+            }
+          },
+          "timer": {
+            "title": "Timer",
+            "type": "string",
+            "description": "Countdown timer switch",
+            "enum": ["default", "on", "off"],
+            "default": "default",
+            "required": true,
+            "x-schema-form": {
+              "type": "select",
+              "titleMap": [
+                { "value": "default", "name": "Device default" },
+                { "value": "on", "name": "On" },
+                { "value": "off", "name": "Off" }
+              ]
+            }
+          },
+          "nightlight": {
+            "title": "Night Light",
+            "type": "string",
+            "description": "Night light control",
+            "enum": ["default", "on", "off"],
+            "default": "default",
+            "required": true,
+            "x-schema-form": {
+              "type": "select",
+              "titleMap": [
+                { "value": "default", "name": "Device default" },
+                { "value": "on", "name": "On" },
+                { "value": "off", "name": "Off" }
+              ]
+            }
+          },
+          "energy": {
+            "title": "Energy Monitoring",
+            "type": "string",
+            "description": "Eve-compatible power and energy readings and load sensing on outlets",
+            "enum": ["default", "on", "off"],
+            "default": "default",
+            "required": true,
+            "x-schema-form": {
+              "type": "select",
+              "titleMap": [
+                { "value": "default", "name": "Device default" },
+                { "value": "on", "name": "On" },
+                { "value": "off", "name": "Off" }
+              ]
+            }
+          },
+          "autoPreference": {
+            "title": "Auto Preferences",
+            "type": "string",
+            "description": "Switches for air purifier auto preferences",
+            "enum": ["default", "on", "off"],
+            "default": "default",
+            "required": true,
+            "x-schema-form": {
+              "type": "select",
+              "titleMap": [
+                { "value": "default", "name": "Device default" },
+                { "value": "on", "name": "On" },
+                { "value": "off", "name": "Off" }
+              ]
+            }
+          },
+          "warmMist": {
+            "title": "Warm Mist",
+            "type": "string",
+            "description": "Warm mist control on humidifiers",
+            "enum": ["default", "on", "off"],
+            "default": "default",
+            "required": true,
+            "x-schema-form": {
+              "type": "select",
+              "titleMap": [
+                { "value": "default", "name": "Device default" },
+                { "value": "on", "name": "On" },
+                { "value": "off", "name": "Off" }
+              ]
+            }
+          },
+          "modes": {
+            "title": "Extra Modes",
+            "type": "string",
+            "description": "Extra mode switches (sleep, eco, ...)",
+            "enum": ["default", "on", "off"],
+            "default": "default",
+            "required": true,
+            "x-schema-form": {
+              "type": "select",
+              "titleMap": [
+                { "value": "default", "name": "Device default" },
+                { "value": "on", "name": "On" },
+                { "value": "off", "name": "Off" }
+              ]
+            }
+          },
+          "settings": {
+            "title": "Device Settings",
+            "type": "string",
+            "description": "Other device settings (mute, buzzer, light detection, auto stop, drying, indicator light, ...)",
+            "enum": ["default", "on", "off"],
+            "default": "default",
+            "required": true,
+            "x-schema-form": {
+              "type": "select",
+              "titleMap": [
+                { "value": "default", "name": "Device default" },
+                { "value": "on", "name": "On" },
+                { "value": "off", "name": "Off" }
+              ]
+            }
+          },
+          "sensors": {
+            "title": "Additional Sensors",
+            "type": "string",
+            "description": "Additional sensors (temperature, humidity, CO2, ...)",
+            "enum": ["default", "on", "off"],
+            "default": "default",
+            "required": true,
+            "x-schema-form": {
+              "type": "select",
+              "titleMap": [
+                { "value": "default", "name": "Device default" },
+                { "value": "on", "name": "On" },
+                { "value": "off", "name": "Off" }
+              ]
+            }
+          },
+          "resetFilter": {
+            "title": "Filter Reset",
+            "type": "string",
+            "description": "Filter reset button",
+            "enum": ["default", "on", "off"],
+            "default": "default",
+            "required": true,
+            "x-schema-form": {
+              "type": "select",
+              "titleMap": [
+                { "value": "default", "name": "Device default" },
+                { "value": "on", "name": "On" },
+                { "value": "off", "name": "Off" }
+              ]
+            }
+          }
+        }
+      },
       "exclude": {
         "title": "Exclude Devices",
         "type": "object",
@@ -152,17 +352,10 @@
             "type": "array",
             "items": {
               "type": "string",
-              "enum": [
-                "fan",
-                "outlet",
-                "switch",
-                "bulb",
-                "humidifier",
-                "purifier"
-              ]
+              "enum": ["purifier", "humidifier", "dehumidifier", "fan", "outlet", "switch", "bulb", "thermostat"]
             },
             "uniqueItems": true,
-            "description": "Exclude devices by type"
+            "description": "Exclude every device of these types"
           },
           "model": {
             "title": "Exclude by Model",
@@ -171,7 +364,7 @@
               "type": "string"
             },
             "uniqueItems": true,
-            "description": "Exclude devices by model (e.g., 'Core300S', 'LV600S')"
+            "description": "Exclude devices by model name or model code (e.g. 'Core 300S', 'LV600S', 'LUH-A602S')"
           },
           "name": {
             "title": "Exclude by Name",
@@ -180,7 +373,7 @@
               "type": "string"
             },
             "uniqueItems": true,
-            "description": "Exclude devices by exact name match"
+            "description": "Exclude devices by exact name"
           },
           "namePattern": {
             "title": "Exclude by Name Pattern",
@@ -189,7 +382,7 @@
               "type": "string"
             },
             "uniqueItems": true,
-            "description": "Exclude devices by name pattern (regex)"
+            "description": "Exclude devices whose name matches a regular expression"
           },
           "id": {
             "title": "Exclude by ID",
@@ -198,37 +391,7 @@
               "type": "string"
             },
             "uniqueItems": true,
-            "description": "Exclude devices by ID (cid/uuid)"
-          }
-        }
-      },
-      "retry": {
-        "title": "Retry Configuration",
-        "type": "object",
-        "properties": {
-          "maxRetries": {
-            "title": "Maximum Retries",
-            "type": "integer",
-            "default": 3,
-            "minimum": 1,
-            "maximum": 10,
-            "description": "Maximum number of retry attempts for failed operations"
-          },
-          "initialDelay": {
-            "title": "Initial Delay",
-            "type": "integer",
-            "default": 2000,
-            "minimum": 500,
-            "maximum": 10000,
-            "description": "Initial delay before first retry (in milliseconds)"
-          },
-          "maxDelay": {
-            "title": "Maximum Delay",
-            "type": "integer",
-            "default": 10000,
-            "minimum": 1000,
-            "maximum": 60000,
-            "description": "Maximum delay between retries (in milliseconds)"
+            "description": "Exclude devices by ID (cid or uuid). The cid of a missing device is shown in the Homebridge log."
           }
         }
       },
@@ -240,7 +403,7 @@
             "title": "Enable Quota Management",
             "type": "boolean",
             "default": true,
-            "description": "Enable API quota management to prevent exceeding VeSync's daily limits"
+            "description": "Pause background polling when the daily VeSync request quota is used up. Commands are always sent."
           },
           "bufferPercentage": {
             "title": "Buffer Percentage",
@@ -249,27 +412,6 @@
             "minimum": 50,
             "maximum": 100,
             "description": "Percentage of the calculated quota to use (lower values provide more safety margin)"
-          },
-          "priorityMethods": {
-            "title": "Priority Methods",
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "default": [
-              "turnOn", 
-              "turnOff", 
-              "setMode", 
-              "setTargetHumidity", 
-              "setBrightness",
-              "setColorTemperature",
-              "setColor",
-              "changeFanSpeed",
-              "setOscillation",
-              "setChildLock"
-            ],
-            "uniqueItems": true,
-            "description": "API methods that will be allowed even when quota is exceeded"
           }
         }
       }
