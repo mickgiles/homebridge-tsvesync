@@ -48,7 +48,7 @@ function summary(c: Call): string {
   if (/smartBulbBrightnessCtl$/.test(c.op)) return `level ${d.brightNess}`;
   if (/dimmerBrightnessCtl$/.test(c.op)) return `level ${d.brightness}`;
   if (c.op === 'light') return `level ${d.brightness}`;
-  if (c.op === 'setLightStatusV2' && d.brightness !== '') return `level ${d.brightness}`;
+  if (c.op === 'setLightStatusV2' && d.brightness !== '' && d.colorMode !== 'hsv') return `level ${d.brightness}`;
   if (c.op === 'setLightStatus') return `level ${d.colorMode === 'white' ? d.brightness : new Color({ red: d.red, green: d.green, blue: d.blue }).hsv.value}`;
   return c.op;
 }
@@ -419,7 +419,8 @@ describe('color temperature', () => {
 
 describe('color on XYD0001 (HSV)', () => {
   const start = { colorMode: 'hsv', brightness: 60, colorTemp: 50, hue: 5000, saturation: 5000, value: 60 };
-  const hsvSent = (c: Call) => [Math.round((c.data.hue * 9) / 250), c.data.saturation / 100, c.data.value];
+  // This bulb takes the HSV value in the `brightness` field.
+  const hsvSent = (c: Call) => [Math.round((c.data.hue * 9) / 250), c.data.saturation / 100, c.data.brightness];
 
   test('reads the reported color and brightness', async () => {
     const m = await open('XYD0001', { status: start });
@@ -431,7 +432,7 @@ describe('color on XYD0001 (HSV)', () => {
     const m = await open('XYD0001', { status: start });
     await m.scene(['Hue', 90], ['Saturation', 80]);
     assert.equal(m.cloud.commands.length, 1);
-    assert.deepEqual(m.cloud.last.data, { force: 1, brightness: '', colorTemp: '', colorMode: 'hsv', hue: 2500, saturation: 8000, value: 60 });
+    assert.deepEqual(m.cloud.last.data, { force: 1, brightness: 60, colorTemp: '', colorMode: 'hsv', hue: 2500, saturation: 8000, value: '' });
     assert.deepEqual(await tintOf(m), [90, 80]);
   });
 
@@ -453,21 +454,28 @@ describe('color on XYD0001 (HSV)', () => {
     assert.deepEqual(hsvSent(m.cloud.last), [0, 0, 60]);
   });
 
-  test('a scene with color and brightness applies both', async () => {
+  test('a scene with color and brightness applies both in one command', async () => {
     const m = await open('XYD0001', { status: start, off: true });
     await m.scene(['On', true], ['Brightness', 30], ['Hue', 270], ['Saturation', 90]);
-    assert.deepEqual(sent(m), ['on', 'setLightStatusV2', 'level 30']);
+    assert.deepEqual(sent(m), ['on', 'setLightStatusV2']);
     assert.deepEqual(hsvSent(m.cloud.commands[1]), [270, 90, 30]);
     assert.equal(await m.get('Brightness'), 30);
+    assert.equal(m.state.hsv.value, 30);
     assert.equal(m.state.colorMode, 'hsv');
   });
 
-  test('skips the extra brightness command when the bulb took it from the color', async () => {
+  test('follows up with a brightness command when the bulb did not take it from the color', async () => {
     const m = await open('XYD0001', { status: start });
-    m.cloud.handler = (c) => { if (c.op === 'setLightStatusV2' && c.data.value !== '') m.cloud.status.brightness = c.data.value; return undefined; };
+    m.cloud.handler = (c) => {
+      if (c.op !== 'setLightStatusV2' || c.data.colorMode !== 'hsv') return undefined;
+      Object.assign(m.cloud.status, { colorMode: 'hsv', hue: c.data.hue, saturation: c.data.saturation });
+      return { traceId: '1', code: 0, msg: null, result: { traceId: '1', code: 0, result: m.cloud.status } };
+    };
     await m.scene(['Brightness', 30], ['Hue', 270]);
-    assert.equal(m.cloud.commands.length, 1);
+    assert.deepEqual(sent(m), ['setLightStatusV2', 'level 30']);
     assert.equal(await m.get('Brightness'), 30);
+    assert.equal(await m.get('Hue'), 270);
+    assert.equal(m.state.colorMode, 'hsv');
   });
 
   test('white mode shows the hue and saturation of its temperature', async () => {
@@ -582,11 +590,11 @@ describe('color on XYD0001 (HSV)', () => {
   test('uses the last or full brightness when the current one is 0 or unknown', async () => {
     const m = await open('XYD0001', { status: { ...start, brightness: 0 } });
     await m.set('Hue', 90);
-    assert.equal(m.cloud.last.data.value, 100);
+    assert.equal(m.cloud.last.data.brightness, 100);
     const n = await open('XYD0001', { status: start });
     await n.report({ brightness: 0 });
     await n.set('Hue', 90);
-    assert.equal(n.cloud.last.data.value, 60);
+    assert.equal(n.cloud.last.data.brightness, 60);
   });
 });
 
@@ -925,6 +933,41 @@ describe('light timer', () => {
       assert.equal(m.cached('RemainingDuration', 'timer'), 0);
     });
   }
+
+  test('ESL100 keeps a timer reported as a single object and can cancel it', async () => {
+    // Responses recorded from a real ESL100.
+    const ok = (result: Json | null) => ({ traceId: '1', code: 0, msg: 'request success', result });
+    let running: Json | null = null;
+    const m = await open('ESL100', {
+      config: { extras: { timer: true } },
+      prepare: (cloud) => {
+        cloud.handler = (c) => {
+          if (c.path === `${V1}timer/getTimers`) return ok({ timers: running });
+          if (c.path === `${V1}timer/addTimer`) {
+            running = { timerId: '1001', timerID: '1001', counterTimer: '3590', action: c.data.action, status: '1', uuid: 'u', resetTime: '3600' };
+            return ok({ timerID: '1001', conflictAwayIds: [], conflictScheduleIds: [], conflictTimerIds: [] });
+          }
+          if (c.path === `${V1}timer/deleteTimer`) { running = null; return ok(null); }
+          return undefined;
+        };
+      },
+    });
+    assert.equal(await m.get('On', 'timer'), false);
+    await m.set('On', true, 'timer');
+    m.cloud.clear();
+    await m.report();
+    assert.equal(m.cached('On', 'timer'), true);
+    const left = await m.get('RemainingDuration', 'timer');
+    assert.ok(left > 3580 && left <= 3590, `remaining ${left}`);
+
+    await m.set('On', true, 'timer');
+    assert.deepEqual(sent(m), [`${V1}timer/getTimers`], 'arming again adds no second timer');
+    await m.set('On', false, 'timer');
+    assert.deepEqual([m.cloud.last.op, m.cloud.last.data], [`${V1}timer/deleteTimer`, { timerId: '1001', status: '1' }]);
+    assert.equal(running, null);
+    await m.report();
+    assert.equal(await m.get('On', 'timer'), false);
+  });
 });
 
 describe('light migration from 1.x', () => {

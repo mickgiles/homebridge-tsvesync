@@ -182,7 +182,7 @@ describe('mode and speed', () => {
     const m = await mount('Core300S');
     await m.set('RotationSpeed', 75);
     await m.report({ level: 2 });
-    assert.equal(m.link.isSettling, false, 'Core never reports fanSetLevel');
+    assert.equal(m.link.isSettling, false, 'Core reports one level for both fields');
     await m.report({ level: 3 });
     assert.equal(m.cached('RotationSpeed'), 100);
   });
@@ -362,6 +362,177 @@ describe('a read that caught the state between two commands', () => {
     m.cloud.clear();
     await m.set('TargetAirPurifierState', 0);
     assert.deepEqual(sent(m), [level(1)]);
+  });
+});
+
+describe('a stale read with an unexpected running level', () => {
+  const levels = (m: Mounted) => [m.state.fanLevel, m.state.fanSetLevel];
+  /** Leave for auto and come back, returning the commands sent for the return. */
+  const resume = async (m: Mounted) => {
+    await m.set('TargetAirPurifierState', 1);
+    m.cloud.clear();
+    await m.set('TargetAirPurifierState', 0);
+    return sent(m);
+  };
+
+  for (const [model, top, back] of [['LAP-V201S', 4, level(4)], ['LAP-P501S', 3, level(3)], ['LAP-C341S', 4, mode('manual')]] as const) {
+    test(`${model} keeps a speed chosen after powering on`, async (t) => {
+      const time = fakeTime(t);
+      const m = await mount(model, { status: v2('manual', 255, 2, 0) });
+      await m.set('Active', 1);
+      await time.advance(30);
+      await m.set('RotationSpeed', 100);
+      await time.advance(30);
+      await m.report(v2('manual', 2));
+      assert.deepEqual(shown(m), [1, 2, 0, 100]);
+      assert.deepEqual(levels(m), [top, top]);
+      assert.deepEqual(await resume(m), [back]);
+      assert.equal(m.cached('RotationSpeed'), 100);
+    });
+  }
+
+  const between: [string, [string, any, string?], Json][] = [
+    ['auto', ['TargetAirPurifierState', 1], v2('auto', 0, 4)],
+    ['sleep', ['RotationSpeed', 20], v2('sleep', 0, 4)],
+    ['pet', ['On', true, 'pet-mode'], v2('pet', 2, 4)],
+    ['off', ['Active', 0], v2('manual', 255, 4, 0)],
+  ];
+  for (const [name, write, status] of between) {
+    test(`keeps a speed chosen after ${name}`, async (t) => {
+      const time = fakeTime(t);
+      const m = await mount('LAP-V201S', { status: v2('manual', 4) });
+      await m.set(...write);
+      await time.advance(30);
+      await m.set('RotationSpeed', 80);
+      await time.advance(30);
+      await m.report(status);
+      assert.deepEqual(shown(m), [1, 2, 0, 80]);
+      assert.deepEqual(levels(m), [3, 3]);
+      await m.report(v2('manual', 3));
+      assert.equal(m.link.isSettling, false);
+    });
+  }
+
+  for (const drifted of [3, 4]) {
+    test(`keeps a speed chosen in auto after the auto speed drifted to ${drifted}`, async () => {
+      const m = await mount('LAP-V201S', { status: v2('auto', 0, 2) });
+      await m.set('RotationSpeed', 100);
+      await m.report(v2('auto', drifted, 2));
+      assert.deepEqual(shown(m), [1, 2, 0, 100]);
+      assert.deepEqual(await resume(m), [level(4)]);
+    });
+  }
+
+  test('keeps a chosen speed that equals the earlier auto speed', async () => {
+    const m = await mount('LAP-V201S', { status: v2('auto', 3, 1) });
+    await m.set('RotationSpeed', 80);
+    await m.report(v2('auto', 2, 1));
+    assert.deepEqual(shown(m), [1, 2, 0, 80]);
+    await m.report(v2('manual', 3));
+    assert.equal(m.link.isSettling, false);
+  });
+
+  test('keeps the resumed speed when MANUAL leaves the chosen level alone', async () => {
+    for (const model of ['LAP-V201S', 'LAP-C341S']) {
+      const m = await mount(model, { status: v2('auto', 0, 3) });
+      await m.set('TargetAirPurifierState', 0);
+      await m.report(v2('auto', 2, 3));
+      assert.deepEqual(shown(m), [1, 2, 0, 80], model);
+      await m.report(v2('manual', 3));
+      assert.equal(m.link.isSettling, false, model);
+    }
+  });
+
+  test('keeps the latest speed when the chosen level in between matches it', async () => {
+    const m = await mount('LAP-V201S', { status: v2('auto', 0, 1) });
+    await m.set('RotationSpeed', 80);
+    await m.set('TargetAirPurifierState', 1);
+    await m.set('RotationSpeed', 80);
+    await m.report(v2('auto', 2, 3));
+    assert.deepEqual(shown(m), [1, 2, 0, 80]);
+  });
+
+  test('Core keeps a speed chosen after auto', async (t) => {
+    const time = fakeTime(t);
+    const m = await mount('Core400S', { status: { mode: 'manual', level: 4 } });
+    await m.set('TargetAirPurifierState', 1);
+    await time.advance(30);
+    await m.set('RotationSpeed', 80);
+    await time.advance(30);
+    await m.report({ mode: 'auto', level: 1 });
+    assert.deepEqual(shown(m), [1, 2, 0, 80]);
+    assert.deepEqual(levels(m), [3, 3]);
+    await resume(m);
+    assert.equal(m.cloud.last.data.level, 3);
+  });
+
+  test('Core keeps a speed chosen in auto after the auto speed drifted', async () => {
+    for (const drifted of [2, 4]) {
+      const m = await mount('Core400S', { status: { mode: 'auto', level: 1 } });
+      await m.set('RotationSpeed', 100);
+      await m.report({ level: drifted });
+      assert.deepEqual(shown(m), [1, 2, 0, 100]);
+      await m.report({ level: 3 });
+      assert.deepEqual(shown(m), [1, 2, 0, 100], 'still held');
+      await m.report({ mode: 'manual', level: 4 });
+      assert.equal(m.link.isSettling, false);
+    }
+  });
+
+  test('Core keeps a speed while the power state is stale', async () => {
+    const m = await mount('Core400S', { status: { enabled: false, mode: 'manual', level: 1 } });
+    await m.set('RotationSpeed', 100);
+    await m.report({ level: 2 });
+    assert.deepEqual(shown(m), [1, 2, 0, 100]);
+  });
+
+  test('LV-PUR131S keeps a speed chosen in auto', async () => {
+    const m = await mount('LV-PUR131S', { status: { mode: 'auto', level: 1 } });
+    await m.set('RotationSpeed', 100);
+    await m.report({ level: 2 });
+    assert.deepEqual(shown(m), [1, 2, 0, 100]);
+  });
+
+  test('gives way when the window closes', async (t) => {
+    const time = fakeTime(t);
+    const m = await mount('LAP-V201S', { status: v2('manual', 255, 2, 0) });
+    await m.set('Active', 1);
+    await m.set('RotationSpeed', 100);
+    await m.report(v2('manual', 2));
+    assert.equal(m.cached('RotationSpeed'), 100);
+    await time.advance(201);
+    assert.equal(m.cached('RotationSpeed'), 60);
+    assert.equal(m.link.isSettling, false);
+    assert.deepEqual(time.pending(), []);
+  });
+
+  test('a change made elsewhere still shows at once', async () => {
+    const m = await mount('LAP-V201S', { status: v2('manual', 255, 2, 0) });
+    await m.set('Active', 1);
+    await m.set('RotationSpeed', 100);
+    await m.report(v2('manual', 3));
+    assert.equal(m.cached('RotationSpeed'), 80);
+    assert.equal(m.link.isSettling, false);
+
+    const c = await mount('Core400S', { status: { mode: 'auto', level: 1 } });
+    await c.set('RotationSpeed', 100);
+    await c.report({ mode: 'manual', level: 2 });
+    assert.deepEqual(shown(c), [1, 2, 0, 60]);
+    assert.equal(c.link.isSettling, false);
+  });
+
+  test('the Eleva Quiet Period shows once a speed chosen from auto is confirmed', async () => {
+    const m = await mount('LAP-C341S', { status: v2('auto', 0, 1) });
+    await m.set('RotationSpeed', 80);
+    await m.report(v2('manual', 2, 3));
+    assert.deepEqual(shown(m), [1, 2, 0, 60]);
+    assert.equal(m.link.isSettling, false);
+
+    const r = await mount('LAP-C341S', { status: v2('auto', 0, 3) });
+    await r.set('TargetAirPurifierState', 0);
+    await r.report(v2('manual', 2, 3));
+    assert.deepEqual(shown(r), [1, 2, 0, 60]);
+    assert.equal(r.link.isSettling, false);
   });
 });
 

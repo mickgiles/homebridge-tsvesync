@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { DEVICE_MAP } from 'tsvesync';
 import { DEVICE_TYPES, type DeviceIdentity, exclusionReason, parseConfig } from '../../src/config';
-import { FIXTURES, FakeCloud, type Json, models, testLog } from '../helpers/harness';
+import { FIXTURES, FakeCloud, type Json, ROOT, models, testLog } from '../helpers/harness';
 
 const rules = (exclude: Json) => parseConfig({ username: 'u', password: 'p', exclude }, testLog()).exclude;
 const why = (exclude: Json, d: Partial<DeviceIdentity>) => exclusionReason(rules(exclude), { cid: 'cid-1', ...d });
@@ -171,6 +173,66 @@ describe('exclude.model', () => {
     // Part of such a name still searches product names.
     assert.ok(why({ model: 'Core' }, { deviceType: 'LAP-C601S-WUS' }));
     assert.ok(why({ model: 'Classic' }, { deviceType: 'LUH-A601S-WUSB' }));
+  });
+
+  test('the beginning of such a name stays within that family', () => {
+    const families: [string, string[]][] = [
+      ['Core', ['Core200S', 'Core300S', 'Core400S', 'Core600S']],
+      ['Cor', ['Core200S', 'Core300S', 'Core400S', 'Core600S']],
+      ['Core300', ['Core300S']],
+      ['Core 300', ['Core300S']],
+      ['Classic', ['Classic200S', 'Classic300S']],
+      ['classic 300', ['Classic300S']],
+      ['Dual', ['Dual200S', 'LUH-D301S-WUSR']],
+      ['Dual 200', ['Dual200S', 'LUH-D301S-WUSR']],
+    ];
+    for (const [model, entries] of families) {
+      const ex = rules({ model: [model] });
+      for (const e of DEVICE_MAP) {
+        for (const deviceType of e.devTypes) {
+          // Not the Eleva 300X ("Core 300S MaxAQ"), the tower fan ("Classic 42-Inch Tower Fan") or Dual air fryers.
+          assert.equal(exclusionReason(ex, { cid: 'c', deviceType }), entries.includes(e.setupEntry) ? `model ${model}` : null, `${model} vs ${deviceType}`);
+        }
+      }
+    }
+    // Longer names that only share that beginning still work.
+    assert.ok(why({ model: 'Classic 42-Inch Tower Fan' }, { deviceType: 'LTF-F422S-WUS' }));
+    assert.ok(why({ model: 'Dual Blaze' }, { deviceType: 'CAF-P583S-KUS' }));
+  });
+
+  test('every product name in docs/DEVICES.md matches its own models', () => {
+    const docs = readFileSync(join(ROOT, 'docs/DEVICES.md'), 'utf8');
+    const rows = [...docs.matchAll(/^\| \*\*([^*]+)\*\*[^|]*\|([^|]+)\|/gm)];
+    assert.ok(rows.length > 30, 'no models found in docs/DEVICES.md');
+    for (const [, title, codes] of rows) {
+      const names = title.split(' / ');
+      const exs = names.map((model) => rules({ model }));
+      for (const [, deviceType] of codes.matchAll(/`([^`]+)`/g)) {
+        // Some plugs are listed by their config module.
+        const d = { cid: 'c', deviceType, configModule: deviceType };
+        const hits = exs.filter((ex) => exclusionReason(ex, d)).length;
+        assert.equal(hits, 1, `${title} vs ${deviceType}`);
+      }
+    }
+  });
+
+  test('the upgrade notes name every 1.x model rule that now matches more devices', () => {
+    const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
+    const note = readme.split('\n').find((l) => l.startsWith('- **Exclusion rules.**'));
+    assert.ok(note, 'no upgrade note on exclusion rules');
+    const named = [...note.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+    assert.ok(named.includes('exclude.id'));
+    const codes = DEVICE_MAP.filter((e) => (DEVICE_TYPES as readonly string[]).includes(e.productType)).flatMap((e) => e.devTypes);
+    const widened = codes.filter((model) => {
+      const ex = rules({ model });
+      return codes.some((deviceType) => !deviceType.toUpperCase().includes(model.toUpperCase()) && exclusionReason(ex, { cid: 'c', deviceType }));
+    });
+    assert.ok(widened.includes('Core300S'));
+    for (const model of widened) assert.ok(named.includes(model), `${model} is missing from the upgrade notes`);
+    // The examples given there hold.
+    assert.ok(named.includes('Core') && named.includes('LAP-C301S'));
+    assert.ok(why({ model: 'Core300S' }, { deviceType: 'LAP-C301S-WAAA' }));
+    assert.ok(why({ model: 'Core' }, { deviceType: 'LAP-C301S-WAAA' }));
   });
 
   test('a family code that no device reports still matches its family', () => {

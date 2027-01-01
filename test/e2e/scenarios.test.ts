@@ -85,8 +85,11 @@ async function withOutage(cloud: AuthCloud, opts: HarnessOptions = {}) {
 describe('scenes', () => {
   test('"good morning" across the whole home', async () => {
     const cloud = home(false);
-    const h = await boot({ cloud });
-    for (const d of cloud.devices) d.delayMs = 1;
+    const h = await boot({ cloud, config: { extras: { timer: true } } });
+    for (const d of cloud.devices) {
+      d.clear();
+      d.delayMs = 1;
+    }
     cloud.peak = 0;
     const result = await scene(h)
       .add('Core300S', ['Active', 1], ['TargetAirPurifierState', 1], ['RotationSpeed', 50], ['LockPhysicalControls', 0])
@@ -95,13 +98,14 @@ describe('scenes', () => {
         ['RelativeHumidityHumidifierThreshold', 55],
         ['On', true, 'night-light'], ['Brightness', 60, 'night-light'])
       .add('LEH-S601S', ['Active', 1], ['RotationSpeed', 100])
-      .add('LTF-F422S', ['On', true, 'timer'], ['SetDuration', 1800, 'timer'], ['SwingMode', 0], ['RotationSpeed', 75], ['Active', 1])
+      .add('LTF-F422S', ['SwingMode', 0], ['RotationSpeed', 75], ['Active', 1])
+      .add('ESW15-USA', ['On', true, 'timer'], ['SetDuration', 1800, 'timer'], ['On', true])
       .add('LDH-H251S', ['Active', 1], ['RelativeHumidityDehumidifierThreshold', 50], ['On', false, 'display'])
       .add('ESWD16', ['On', true], ['Brightness', 40])
       .add('XYD0001', ['On', true], ['Hue', 120], ['Saturation', 80], ['Brightness', 70])
       .add('ESL100CW', ['On', true], ['ColorTemperature', 370], ['Brightness', 30])
       .add('LTM-A401S-WUS', ['TargetHeatingCoolingState', 1], ['TargetTemperature', 20])
-      .all(true, ['Core300S', 'LAP-V201S', 'Classic300S', 'LEH-S601S', 'LTF-F422S', 'LDH-H251S', 'ESWD16', 'XYD0001', 'ESL100CW'])
+      .all(true, ['Core300S', 'LAP-V201S', 'Classic300S', 'LEH-S601S', 'LTF-F422S', 'LDH-H251S', 'ESW15-USA', 'ESWD16', 'XYD0001', 'ESL100CW'])
       .run();
     assert.deepEqual(result.filter(Boolean), [], h.problems.join('\n'));
     assert.ok(cloud.peak > 1 && cloud.peak <= MAX_CONCURRENT, `${cloud.peak} requests in flight`);
@@ -127,7 +131,7 @@ describe('scenes', () => {
     assert.equal(await at(h, 'LEH-S601S').get('RotationSpeed'), 100);
     assert.equal(state(h, 'LTF-F422S').fanSetLevel, 9);
     assert.equal(await at(h, 'LTF-F422S').get('SwingMode'), 0);
-    assert.deepEqual([find(h, 'LTF-F422S').timer?.total, find(h, 'LTF-F422S').timer?.action], [1800, 'off']);
+    assert.deepEqual([find(h, 'ESW15-USA').timer?.total, find(h, 'ESW15-USA').timer?.action], [1800, 'off']);
     assert.equal(state(h, 'LDH-H251S').targetHumidity, 50);
     assert.equal(await at(h, 'LDH-H251S').get('On', 'display'), false);
     assert.equal(state(h, 'ESWD16').brightness, 40);
@@ -247,8 +251,8 @@ describe('scenes', () => {
 
   test('follow-up reads and expiring holds bring HomeKit up to date', async () => {
     const time = virtualTime();
-    const cloud = account(['Core300S', 'LDH-H251S', 'LTM-A401S-WUS', 'LTF-F422S']);
-    const h = await boot({ cloud });
+    const cloud = account(['Core300S', 'LDH-H251S', 'LTM-A401S-WUS', 'LAP-V201S']);
+    const h = await boot({ cloud, config: { extras: { timer: true } } });
     for (const d of cloud.devices) d.clear();
     rememberPower(find(h, 'LDH-H251S'));
     // The purifier accepts the command but keeps reporting its old mode.
@@ -256,7 +260,7 @@ describe('scenes', () => {
       .add('Core300S', ['TargetAirPurifierState', 1])
       .add('LDH-H251S', ['Active', 0])
       .add('LTM-A401S-WUS', ['TargetHeatingCoolingState', 1])
-      .add('LTF-F422S', ['SetDuration', 60, 'timer'], ['On', true, 'timer']).writes);
+      .add('LAP-V201S', ['SetDuration', 60, 'timer'], ['On', true, 'timer']).writes);
     assert.deepEqual(await time.drive(done), [0, 0, 0, 0, 0]);
     await settle(h);
     assert.equal(polls(find(h, 'LDH-H251S')), 0);
@@ -270,14 +274,14 @@ describe('scenes', () => {
 
     await poll(h);
     assert.equal(at(h, 'Core300S').cached('TargetAirPurifierState'), 1, 'the commanded mode outlasts a stale read');
-    assert.equal(at(h, 'LTF-F422S').cached('On', 'timer'), true);
+    assert.equal(at(h, 'LAP-V201S').cached('On', 'timer'), true);
 
-    // When the countdown ends the fan switches itself off.
-    Object.assign(find(h, 'LTF-F422S').status, { timerRemain: 0, powerSwitch: 0 });
-    find(h, 'LTF-F422S').timer = null;
+    // When the countdown ends the purifier switches itself off.
+    Object.assign(find(h, 'LAP-V201S').status, { timerRemain: 0, powerSwitch: 0 });
+    find(h, 'LAP-V201S').timer = null;
     await time.advance(70000, h);
-    assert.equal(at(h, 'LTF-F422S').cached('On', 'timer'), false);
-    assert.equal(at(h, 'LTF-F422S').cached('Active'), 0);
+    assert.equal(at(h, 'LAP-V201S').cached('On', 'timer'), false);
+    assert.equal(at(h, 'LAP-V201S').cached('Active'), 0);
     await time.advance(60000, h);
     await poll(h);
     assert.equal(at(h, 'Core300S').cached('TargetAirPurifierState'), 1, 'and still does over two minutes later');
@@ -464,7 +468,7 @@ describe('a device going offline and back', () => {
     assert.deepEqual(await failedReads(h.live), []);
     assert.deepEqual(await snapshot(h.live), values);
     assertSameLayout(layouts(h), shape);
-    assert.deepEqual(errors(h), []);
+    assertClean(h);
   });
 
   test('a command that finds the device offline marks it unavailable', async () => {
@@ -493,7 +497,7 @@ describe('a device going offline and back', () => {
     await h.next();
     assert.deepEqual(await failedReads(h.live), []);
     assertSameLayout(layouts(h), fresh, true);
-    assert.deepEqual(errors(h), []);
+    assertClean(h);
   });
 
   test('a device that leaves the account and returns keeps its accessories', async () => {

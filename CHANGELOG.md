@@ -1,5 +1,33 @@
 # Changelog
 
+## 2.0.0-beta.2 (2027-01-01)
+
+### Added
+- **Vital 100S Light Detection**: The Vital 100S has an optional Light Detection switch under `settings`. If the purifier refuses a display change while light detection is on, the log explains why.
+- **Country List**: The Homebridge UI lists every country.
+- **Upgrade Notes**: The README explains which `exclude.model` rules from 1.x now match more devices and how to go back to 1.x.
+
+### Fixed
+- The Homebridge UI no longer reports "Config validation failed" for configurations from version 1 whose `updateInterval` is below 120. Such values still count as 120 seconds.
+- The optional timer on the ESL100 stays visible after the next poll and can be cancelled. Timers set in the VeSync app now appear.
+- A purifier speed chosen in HomeKit is kept when VeSync reports a stale fan level, for example one recorded between turning the purifier on and changing its speed.
+- A scene no longer fails when a purifier refuses a display change while off or in Sleep.
+- After a power, mode or target change, humidifiers show more accurately whether they are paused while VeSync catches up. The Classic 300S, Dual 200S and LV600S account for the range they keep around the target.
+- The tower fan's oscillation state is refreshed a few seconds after it is turned on or its mode changes.
+- Scenes that set color and brightness together on the XYD0001 usually take one request.
+- A partial `exclude.model` rule such as `Classic` or `Core` no longer excludes unrelated products, such as the tower fan or the Eleva 300X.
+- The login instructions say when Homebridge has to be restarted.
+- The README no longer suggests `exclude.type` aliases or `true` and `false` under `extras`, which the Homebridge UI rejects. Existing configurations that use them still work.
+- An offline ESW10 outlet and an unsupported air fryer variant no longer repeat the same warning in the log.
+- Debug logs redact Bluetooth and sensor MAC addresses and the Wi-Fi network name.
+
+### Removed
+- **Tower Fan Timer**: The Timer switch on the LTF-F422S tower fan is removed because the fan rejects its commands.
+- **LV600S Auto Stop**: The Auto Stop switch on the LUH-A602S is removed. This model always stops at its target and has no such setting.
+
+### Dependencies
+- Pin `tsvesync` to 2.0.0-beta.2.
+
 ## 2.0.0-beta.1 (2027-01-01)
 
 homebridge-tsvesync has been rewritten on top of tsvesync 2.0, a port of [pyvesync](https://github.com/webdjoe/pyvesync) 3.7.0. Existing configurations, sessions and accessories carry over. See [Upgrading from 1.x](https://github.com/mickgiles/homebridge-tsvesync/tree/beta#upgrading-from-1x) in the README.

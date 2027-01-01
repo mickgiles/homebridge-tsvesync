@@ -19,7 +19,7 @@ const tower = (status: Json = {}, opts: MountOptions = {}): Promise<M> =>
 const pedestal = (status: Json = {}, opts: MountOptions = {}): Promise<M> =>
   mount<VeSyncFanBase>(PEDESTAL, { status: { fanSpeedLevel: 3, horizontalOscillationState: 0, verticalOscillationState: 0, ...status }, ...opts });
 
-const wire = (m: M) => m.cloud.commands.filter((c) => c.op !== 'getTimer').map((c) => [c.op, c.data]);
+const wire = (m: M) => m.cloud.commands.map((c) => [c.op, c.data]);
 const temperature = async (m: M) => Number((await m.get('CurrentTemperature', 'temperature')).toFixed(1));
 const power = (on: number) => ['setSwitch', { powerSwitch: on, switchIdx: 0 }];
 const mode = (workMode: string) => ['setTowerFanMode', { workMode }];
@@ -85,12 +85,12 @@ describe('fan family', () => {
 
 describe('tower fan', () => {
   for (const deviceType of ['LTF-F422S-WUS', 'LTF-F422S-WUSR', 'LTF-F422S-KEU', 'LTF-F422S-WJP', 'LTF-F422_WJP']) {
-    test(`${deviceType} keeps the 1.x layout`, async () => {
+    test(`${deviceType} keeps the 1.x layout without the timer`, async () => {
       const m = await tower({}, { raw: { deviceType } });
-      assert.equal(m.describe(), 'Fanv2, Switch:fan-mode, Switch:auto-mode, Switch:sleep-mode, Switch:display, Switch:timer, TemperatureSensor:temperature');
+      assert.equal(m.describe(), 'Fanv2, Switch:fan-mode, Switch:auto-mode, Switch:sleep-mode, Switch:display, TemperatureSensor:temperature');
       assert.ok(m.primary.isPrimaryService);
       assert.equal(m.services.filter((s) => s.isPrimaryService).length, 1);
-      assert.deepEqual(m.services.slice(1).map((s) => s.displayName), ['Turbo Mode', 'Auto Mode', 'Sleep Mode', 'Display', 'Timer', 'Temperature']);
+      assert.deepEqual(m.services.slice(1).map((s) => s.displayName), ['Turbo Mode', 'Auto Mode', 'Sleep Mode', 'Display', 'Temperature']);
       for (const c of ['Active', 'CurrentFanState', 'RotationSpeed', 'SwingMode', 'RotationDirection']) assert.ok(m.has(c), c);
       assert.equal(m.has('LockPhysicalControls'), false);
       const p = m.char('RotationSpeed').props;
@@ -148,12 +148,13 @@ describe('tower fan', () => {
 
   test('shows the manual setpoint, as 1.x did', async () => {
     const m = await tower({ workMode: 'turbo', manualSpeedLevel: 6, fanSpeedLevel: 12 });
-    const polls = followUps(m);
     assert.equal(await m.get('RotationSpeed'), 50);
     await m.set('Active', 0);
     await m.set('Active', 1);
     await m.set('On', true, 'auto-mode');
-    assert.equal(polls.length, 0);
+    assert.equal(m.cached('RotationSpeed'), 50);
+    await m.report({ workMode: 'auto', fanSpeedLevel: 9 });
+    assert.equal(m.cached('RotationSpeed'), 50);
   });
 
   const modes: [string, string, string][] = [['fan-mode', 'turbo', 'turbo'], ['auto-mode', 'auto', 'auto'], ['sleep-mode', 'sleep', 'advancedSleep']];
@@ -191,6 +192,60 @@ describe('tower fan', () => {
     await m.set('RotationSpeed', 50);
     assert.deepEqual(wire(m), [mode('normal'), level(6)]);
     assert.equal(m.cached('On', 'fan-mode'), false);
+  });
+
+  describe('follow-up reads', () => {
+    test('pick up the oscillation that turbo starts', async () => {
+      const m = await tower();
+      const polls = followUps(m);
+      await m.set('On', true, 'fan-mode');
+      assert.deepEqual(polls, [3000]);
+      await m.report({ workMode: 'turbo', fanSpeedLevel: 12, oscillationSwitch: 1, oscillationState: 1 });
+      assert.equal(m.cached('SwingMode'), 1);
+      assert.equal(m.cached('RotationDirection'), CW);
+      await m.set('SwingMode', 0);
+      assert.deepEqual(wire(m).at(-1), swing(0));
+    });
+
+    test('follow every mode change', async () => {
+      const m = await tower();
+      const polls = followUps(m);
+      await m.set('On', true, 'auto-mode');
+      await m.set('On', true, 'sleep-mode');
+      await m.set('On', false, 'sleep-mode');
+      assert.equal(polls.length, 3);
+      await m.report({ workMode: 'turbo' });
+      await m.set('RotationSpeed', 50);
+      assert.equal(polls.length, 4, 'leaving a mode through the slider');
+    });
+
+    test('pick up the oscillation that power-on restores', async () => {
+      const m = await tower({ powerSwitch: 0, fanSpeedLevel: 0 });
+      const polls = followUps(m);
+      await m.set('Active', 1);
+      assert.deepEqual(polls, [3000]);
+      await m.report({ powerSwitch: 1, fanSpeedLevel: 3, oscillationSwitch: 1, oscillationState: 1 });
+      assert.equal(m.cached('SwingMode'), 1);
+      for (const write of [['RotationSpeed', 50], ['On', true, 'fan-mode']] as [string, any, string?][]) {
+        await m.report({ powerSwitch: 0, workMode: 'normal' });
+        polls.length = 0;
+        await m.set(...write);
+        assert.equal(polls.length, 1, `${write[2] ?? write[0]} powers on`);
+      }
+    });
+
+    test('are skipped when nothing else can have changed', async () => {
+      const m = await tower();
+      const polls = followUps(m);
+      await m.set('Active', 1);
+      await m.set('RotationSpeed', 50);
+      await m.set('SwingMode', 1);
+      await m.set('On', false, 'auto-mode');
+      await m.set('Active', 0);
+      await m.report({ powerSwitch: 1, workMode: 'turbo' });
+      await m.set('On', true, 'fan-mode');
+      assert.deepEqual(polls, []);
+    });
   });
 
   describe('scenes', () => {
@@ -280,10 +335,10 @@ describe('tower fan', () => {
       assert.deepEqual(wire(m), [power(1), mode('normal'), level(3)]);
     });
 
-    test('swing and timer follow power on', async () => {
+    test('swing and display follow power on', async () => {
       const m = await tower({ powerSwitch: 0 });
-      await m.scene(['On', true, 'timer'], ['SwingMode', 1], ['Active', 1]);
-      assert.deepEqual(wire(m), [power(1), swing(1), ['setTimer', { action: 'off', total: 3600 }]]);
+      await m.scene(['On', false, 'display'], ['SwingMode', 1], ['Active', 1]);
+      assert.deepEqual(wire(m), [power(1), swing(1), ['setDisplay', { screenSwitch: 0 }]]);
     });
 
     test('legacy direction follows power on', async () => {
@@ -310,10 +365,10 @@ describe('tower fan', () => {
       assert.equal(m.cached('RotationDirection'), CW);
     });
 
-    test('a timer still applies alongside power off', async () => {
+    test('the display still applies alongside power off', async () => {
       const m = await tower();
-      await m.scene(['Active', 0], ['SwingMode', 1], ['On', true, 'timer']);
-      assert.deepEqual(wire(m), [power(0), ['setTimer', { action: 'on', total: 3600 }]]);
+      await m.scene(['Active', 0], ['SwingMode', 1], ['On', false, 'display']);
+      assert.deepEqual(wire(m), [power(0), ['setDisplay', { screenSwitch: 0 }]]);
     });
 
     test('swing on its own still reaches a stopped fan', async () => {
@@ -375,59 +430,18 @@ describe('tower fan', () => {
   });
 
   test('default extras can be turned off', async () => {
-    const m = await tower({}, { config: { extras: { display: false, timer: false, sensors: false, modes: false } } });
+    const m = await tower({}, { config: { extras: { display: false, sensors: false, modes: false } } });
     assert.equal(m.describe(), 'Fanv2');
   });
 
-  describe('timer', () => {
-    test('arms, resizes and cancels, and schedules power on while off', async () => {
-      const m = await tower();
-      await m.set('On', true, 'timer');
-      assert.deepEqual(wire(m), [['setTimer', { action: 'off', total: 3600 }]]);
-      assert.equal(await m.get('On', 'timer'), true);
-      assert.ok(await m.get('RemainingDuration', 'timer') > 3590);
-      await m.set('SetDuration', 7200, 'timer');
-      assert.deepEqual(wire(m).at(-1), ['setTimer', { action: 'off', total: 7200 }]);
-      await m.set('On', false, 'timer');
-      assert.deepEqual(wire(m).at(-1), ['clearTimer', { id: 1 }]);
-      assert.equal(m.state.timer, null);
-      await m.set('Active', 0);
-      await m.set('On', true, 'timer');
-      assert.deepEqual(wire(m).at(-1), ['setTimer', { action: 'on', total: 7200 }]);
-      assert.equal(m.state.deviceStatus, 'off');
-    });
-
-    test('shows a timer armed elsewhere and clears it', async () => {
-      const m = await tower({ timerRemain: 500 }, { prepare: (c) => { c.timer = { id: 7, total: 500, action: 'off' }; } });
-      assert.equal(await m.get('On', 'timer'), true);
-      await m.set('On', false, 'timer');
-      assert.deepEqual(wire(m), [['clearTimer', { id: 7 }]]);
-    });
-
-    test('a rejected cancellation keeps the timer', async () => {
-      const m = await tower();
-      await m.set('On', true, 'timer');
-      m.cloud.failCommands = CODES.rejected;
-      await rejectsHap(m.set('On', false, 'timer'));
-      await rejectsHap(m.set('SetDuration', 7200, 'timer'));
-      assert.equal(await m.get('On', 'timer'), true);
-      assert.equal(await m.get('SetDuration', 'timer'), 3600);
-    });
-
-    test('turns off by itself at expiry', async (t) => {
-      const m = await tower();
-      const polls = followUps(m);
-      const start = Date.now();
-      t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: start });
-      await m.device.setTimer(60);
-      m.link.refresh();
-      assert.equal(m.cached('On', 'timer'), true);
-      t.mock.timers.tick(61000);
-      assert.equal(m.cached('On', 'timer'), false);
-      assert.equal(m.cached('RemainingDuration', 'timer'), 0);
-      assert.equal(polls.length, 1);
-      t.mock.timers.reset();
-    });
+  test('has no timer, even when asked for', async () => {
+    // Real tower fans reject the known timer commands.
+    for (const config of [{}, { extras: { timer: true } }, { extras: true }]) {
+      const m = await tower({ timerRemain: 500 }, { config });
+      assert.equal(m.find('timer'), undefined);
+      await m.report({ timerRemain: 900 });
+      assert.deepEqual(m.cloud.ops, [], 'no timer reads');
+    }
   });
 
   describe('temperature', () => {
@@ -466,7 +480,7 @@ describe('tower fan', () => {
 
   const writes: [string, any, string?][] = [
     ['SwingMode', 1], ['RotationDirection', CW], ['On', false, 'display'], ['Active', 0], ['RotationSpeed', 100],
-    ['RotationSpeed', 0], ['On', true, 'fan-mode'], ['On', true, 'timer'], ['On', false, 'mute'],
+    ['RotationSpeed', 0], ['On', true, 'fan-mode'], ['On', false, 'mute'],
   ];
   for (const [name, value, svc] of writes) {
     test(`a rejected ${svc ?? name}=${value} fails and changes nothing`, async () => {
@@ -547,10 +561,9 @@ describe('tower fan', () => {
     const fresh = await tower();
     const m = await tower({}, { cached: serialize(a) });
     assert.deepEqual(layout(m), layout(fresh));
-    assert.doesNotMatch(m.log.text(), /stale/);
-    assert.equal(await m.get('SetDuration', 'timer'), 5400);
-    await m.set('On', true, 'timer');
-    assert.deepEqual(wire(m), [['setTimer', { action: 'off', total: 5400 }]]);
+    assert.deepEqual(m.log.lines.filter((l) => /stale/.test(l.msg)).map((l) => l.msg), ['Removing stale service Timer (timer)']);
+    await m.set('On', true, 'fan-mode');
+    assert.deepEqual(wire(m), [mode('turbo')]);
   });
 
   test('upgrades controls cached before 1.7', async () => {
@@ -569,7 +582,7 @@ describe('tower fan', () => {
     assert.equal(m.find('Lightbulb'), undefined);
     assert.equal(m.has('LockPhysicalControls'), false);
     assert.equal(m.char('RotationSpeed').props.minStep, 1);
-    assert.equal(m.services.length, 7);
+    assert.equal(m.services.length, 6);
     const r = await m.remount();
     assert.deepEqual(layout(r), layout(m));
   });
@@ -712,6 +725,31 @@ describe('fan capabilities', () => {
     const m = await variant(TOWER, (d) => { d.modes = { auto: 'auto' }; d.state.mode = 'auto'; });
     await m.set('RotationSpeed', 100);
     assert.deepEqual(wire(m), [level(12)]);
+  });
+
+  test('a fan without oscillation re-reads only for an unknown speed', async () => {
+    const m = await variant(TOWER, (d) => {
+      const caps = { ...d.capabilities, oscillation: false };
+      d.supports = (c: string) => caps[c] === true;
+    });
+    const polls = followUps(m);
+    await m.set('Active', 0);
+    await m.set('Active', 1);
+    await m.set('On', true, 'auto-mode');
+    assert.equal(polls.length, 0);
+    m.patch({ fanSetLevel: null });
+    await m.set('On', true, 'fan-mode');
+    assert.equal(polls.length, 1);
+  });
+
+  test('a fan that supports a timer offers it as an option', async () => {
+    const change = (d: any) => {
+      const caps = { ...d.capabilities, timer: true };
+      d.supports = (c: string) => caps[c] === true;
+    };
+    assert.equal((await variant(TOWER, change)).find('timer'), undefined);
+    const m = await variant(TOWER, change, { config: { extras: { timer: true } } });
+    assert.equal(m.svc('timer').displayName, 'Timer');
   });
 
   test('other modes are opt-in', async () => {

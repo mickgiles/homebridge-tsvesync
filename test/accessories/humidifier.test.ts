@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { type TestContext, describe, test } from 'node:test';
 import type { PlatformAccessory } from 'homebridge';
 import { HumidifierAccessory } from '../../src/accessories/humidifier';
-import { planModes, refusalCode, selfRegulates, sliderStep } from '../../src/accessories/humidifier-util';
+import { refusalCode } from '../../src/accessories/base';
+import { planModes, selfRegulates, sliderStep } from '../../src/accessories/humidifier-util';
 import { C, CODES, type CloudDevice, type Json, type MountOptions, type Mounted, S, hap, mount, newAccessory, rejectsHap, serialize, tick } from '../helpers/harness';
 
 const STATE = 'CurrentHumidifierDehumidifierState';

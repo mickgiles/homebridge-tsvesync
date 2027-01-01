@@ -478,6 +478,152 @@ describe('groups of related fields', () => {
   });
 });
 
+describe('groups with rules', () => {
+  const fields = ['fanSetLevel', 'fanLevel'];
+  const ruled = async (t: TestContext, rules: { lead?: string; dependsOn?: string[] }, initial: Json = {}) => {
+    const r = await rig(t, initial);
+    r.link.settleGroups = [{ fields, ...rules }, ['autoPreferenceType', 'autoRoomSize']];
+    return Object.assign(r, { levels: () => [r.state.fanSetLevel, r.state.fanLevel] });
+  };
+  const led = (t: TestContext, initial: Json = {}) => ruled(t, { lead: 'fanSetLevel' }, initial);
+  const guarded = (t: TestContext, initial: Json = {}) => ruled(t, { dependsOn: ['mode', 'deviceStatus'] }, initial);
+
+  test('without rules behave like a plain group', async (t) => {
+    const r = await ruled(t, {});
+    await r.command({ fanSetLevel: 3, fanLevel: 3 });
+    await r.read();
+    assert.deepEqual(r.levels(), [3, 3]);
+    await r.read({ fanLevel: 2 });
+    assert.deepEqual(r.levels(), [1, 2]);
+  });
+
+  test('a stale lead holds the others whatever they read', async (t) => {
+    const r = await led(t);
+    await r.command({ fanSetLevel: 3, fanLevel: 3 });
+    for (const fanLevel of [1, 2, 3, null]) {
+      await r.read({ fanLevel });
+      assert.deepEqual(r.levels(), [3, 3], `read ${fanLevel}`);
+    }
+  });
+
+  for (const value of [3, 2]) {
+    test(`the lead releases the group when it reads ${value}`, async (t) => {
+      const r = await led(t);
+      await r.command({ fanSetLevel: 3, fanLevel: 3 });
+      await r.read({ fanSetLevel: value });
+      assert.deepEqual(r.levels(), [value, 1]);
+      assert.equal(r.link.isSettling, false);
+    });
+  }
+
+  test('a follower the command left unchanged is held with the lead', async (t) => {
+    const r = await led(t, { fanLevel: 3 });
+    await r.command({ fanSetLevel: 3 });
+    await r.read({ fanLevel: 2 });
+    assert.deepEqual(r.levels(), [3, 3]);
+    await r.read({ fanSetLevel: 3 });
+    assert.deepEqual(r.levels(), [3, 2]);
+    assert.equal(r.link.isSettling, false);
+  });
+
+  test('a follower lasts as long as the lead', async (t) => {
+    const r = await led(t);
+    await r.command({ fanLevel: 3 });
+    await r.advance(6000);
+    await r.command({ fanSetLevel: 3 });
+    await r.advance(6000);
+    await r.read();
+    assert.deepEqual(r.levels(), [3, 3]);
+    await r.advance(4100);
+    assert.deepEqual(r.levels(), [1, 1]);
+    assert.equal(r.link.isSettling, false);
+  });
+
+  test('without a settling lead the others settle as usual', async (t) => {
+    const r = await led(t, { fanSetLevel: 3 });
+    await r.command({ fanLevel: 3 });
+    await r.read();
+    assert.deepEqual(r.levels(), [3, 3]);
+    await r.read({ fanLevel: 2 });
+    assert.deepEqual(r.levels(), [3, 2]);
+    assert.equal(r.link.isSettling, false);
+  });
+
+  test('a lead back at its original value leaves the others to settle alone', async (t) => {
+    const r = await led(t, { fanSetLevel: 3 });
+    await r.command({ fanSetLevel: 2, fanLevel: 2 });
+    await r.command({ fanSetLevel: 3, fanLevel: 3 });
+    await r.read();
+    assert.deepEqual(r.levels(), [3, 3]);
+    await r.read({ fanLevel: 4 });
+    assert.deepEqual(r.levels(), [3, 4]);
+    assert.equal(r.link.isSettling, false);
+  });
+
+  for (const [key, old, now] of [['mode', 'auto', 'manual'], ['deviceStatus', 'off', 'on']]) {
+    test(`a stale ${key} holds the group whatever it reads`, async (t) => {
+      const r = await guarded(t, { [key]: old });
+      await r.command({ [key]: now, fanSetLevel: 3, fanLevel: 3, childLock: true });
+      for (const v of [2, 3, 4]) {
+        await r.read({ fanSetLevel: v, fanLevel: v, childLock: true });
+        assert.deepEqual(r.levels(), [3, 3], `read ${v}`);
+        assert.equal(r.state[key], now);
+      }
+      await r.read({ [key]: now });
+      assert.deepEqual(r.levels(), [4, 4]);
+      assert.equal(r.link.isSettling, false);
+    });
+  }
+
+  test('a dependency changed elsewhere does not hold the group', async (t) => {
+    const r = await guarded(t, { mode: 'auto' });
+    await r.command({ mode: 'manual', fanSetLevel: 3, fanLevel: 3 });
+    await r.read({ mode: 'sleep', fanSetLevel: 2, fanLevel: 2 });
+    assert.deepEqual(r.levels(), [2, 2]);
+    assert.equal(r.link.isSettling, false);
+  });
+
+  test('a stale dependency holds only fields that were commanded', async (t) => {
+    const r = await guarded(t, { mode: 'auto', autoPreferenceType: 'default', autoRoomSize: 0 });
+    await r.command({ mode: 'manual', autoPreferenceType: 'quiet', autoRoomSize: 600 });
+    await r.read({ fanLevel: 2, autoPreferenceType: 'quiet' });
+    assert.deepEqual(r.levels(), [1, 2]);
+    assert.equal(r.state.autoRoomSize, 0, 'other groups are unaffected');
+  });
+
+  test('held fields still expire on time', async (t) => {
+    const r = await guarded(t, { mode: 'auto' });
+    await r.command({ fanSetLevel: 3, fanLevel: 3 });
+    await r.advance(5000);
+    await r.command({ mode: 'manual' });
+    await r.read({ fanSetLevel: 2, fanLevel: 2 });
+    assert.deepEqual(r.levels(), [3, 3]);
+    await r.advance(5100);
+    assert.deepEqual(r.levels(), [2, 2]);
+    assert.equal(r.state.mode, 'manual');
+  });
+
+  test('an expired dependency does not hold the group', async (t) => {
+    const r = await guarded(t, { mode: 'auto' });
+    await r.command({ mode: 'manual' });
+    await r.advance(5000);
+    await r.command({ fanSetLevel: 3, fanLevel: 3 });
+    await r.advance(5000);
+    await r.read({ fanSetLevel: 2, fanLevel: 2 });
+    assert.deepEqual(r.levels(), [2, 2]);
+  });
+
+  test('a stale dependency comes before the lead', async (t) => {
+    const r = await ruled(t, { lead: 'fanSetLevel', dependsOn: ['mode'] }, { mode: 'auto' });
+    await r.command({ mode: 'manual', fanSetLevel: 3, fanLevel: 3 });
+    await r.read({ fanSetLevel: 3, fanLevel: 2 });
+    assert.deepEqual(r.levels(), [3, 3]);
+    await r.read({ mode: 'manual' });
+    assert.deepEqual(r.levels(), [3, 2]);
+    assert.equal(r.link.isSettling, false);
+  });
+});
+
 describe('BaseAccessory.settleFor', () => {
   class Probe extends BaseAccessory<any, { level: number }> {
     static ms = 60_000;

@@ -1,8 +1,9 @@
 import { HumidifierModes, type VeSyncHumidifier } from 'tsvesync';
 import { bounded, clamp, isNum, levelToPercent, percentToLevel, slug, titleCase, toBool } from '../util/values';
-import { BaseAccessory } from './base';
+import { BaseAccessory, refusalCode } from './base';
 import {
-  type ModePlan, type Rgb, TintMemory, completeTint, flag, fromSlider, planModes, refusalCode, selfRegulates, sliderStep, tintToRgb, toSlider, whole,
+  type ModePlan, type PauseOrigin, type Rgb, TintMemory, completeTint, estimatePause, flag, fromSlider, planModes, selfRegulates,
+  sliderStep, tintToRgb, toSlider, whole,
 } from './humidifier-util';
 
 type ModeKey = `mode:${string}`;
@@ -31,6 +32,8 @@ interface Run {
   modeSent: boolean;
   /** Power, mode or target changed. */
   changed: boolean;
+  /** The unit was powered on. */
+  started: boolean;
   /** The mode changed or a drying cycle ended. */
   switched: boolean;
 }
@@ -85,8 +88,11 @@ export class HumidifierAccessory extends BaseAccessory<VeSyncHumidifier, Writes>
   private chosenBrightness: number | null = null;
   private lastWarm: number | null = null;
   private tint = new TintMemory();
-  /** A command since the last status read may have changed whether the unit is paused. */
-  private pauseOutdated = false;
+  /**
+   * Set while a command may have changed whether the unit is paused and no status read has confirmed it.
+   * `origin` is null when the unit started over in that time.
+   */
+  private estimate: { origin: PauseOrigin | null } | null = null;
   /** A power-off may have started a drying cycle that no status read has shown yet. */
   private dryExpected = false;
   private readonly kept = new Map<string, Kept>();
@@ -186,7 +192,7 @@ export class HumidifierAccessory extends BaseAccessory<VeSyncHumidifier, Writes>
         if (s.dryingModeRunning) this.forget('power');
         if (!this.holding('power')) this.dryExpected = false;
       }
-      this.pauseOutdated &&= PAUSE_INPUTS.some((k) => this.holding(k));
+      if (!PAUSE_INPUTS.some((k) => this.holding(k))) this.estimate = null;
       this.observe();
     });
   }
@@ -234,10 +240,10 @@ export class HumidifierAccessory extends BaseAccessory<VeSyncHumidifier, Writes>
     const mode = this.mode;
     // Units mist continuously in manual, whatever the flag says.
     if (mode !== null && mode === this.plan.manual) return false;
-    if (!this.pauseOutdated) return Boolean(s.autoStopTargetReached);
+    if (!this.estimate) return Boolean(s.autoStopTargetReached);
     if (!this.takesTarget(mode) || (this.supports('autoStop') && !this.autoStop)) return false;
     const target = this.target;
-    return isNum(s.humidity) && target !== null && s.humidity >= target;
+    return isNum(s.humidity) && target !== null && estimatePause(this.device.autoStopBand, s.humidity, target, this.estimate.origin);
   }
 
   private currentState(): number {
@@ -327,7 +333,7 @@ export class HumidifierAccessory extends BaseAccessory<VeSyncHumidifier, Writes>
     this.log.debug(`Could not ${what} while off; turning on and retrying`);
     run.mayWake = false;
     await this.setPower(true);
-    run.changed = true;
+    run.changed = run.started = true;
     return this.attempt(what, command);
   }
 
@@ -375,7 +381,8 @@ export class HumidifierAccessory extends BaseAccessory<VeSyncHumidifier, Writes>
     const d = this.device;
     const mode = this.mode;
     const outside = advisory && !this.takesTarget(mode);
-    if (outside && target === this.target) return;
+    const same = target === this.target;
+    if (outside && same) return;
     const send = () => this.send(run, 'set target humidity', () => d.setHumidity(target));
     let failed = await send();
     if (failed) {
@@ -390,7 +397,8 @@ export class HumidifierAccessory extends BaseAccessory<VeSyncHumidifier, Writes>
       failed = await send();
       if (failed) throw failed.error;
     }
-    run.changed = true;
+    // Scenes replay the current target, which gives the unit no reason to start or stop.
+    if (!same) run.changed = true;
     this.keep<number | null>('target', target, () => this.reportedTarget());
   }
 
@@ -431,8 +439,8 @@ export class HumidifierAccessory extends BaseAccessory<VeSyncHumidifier, Writes>
     return true;
   }
 
-  private refreshPause(): void {
-    this.pauseOutdated = true;
+  private refreshPause(origin: PauseOrigin | null = null): void {
+    this.estimate = { origin };
     this.pollSoon();
   }
 
@@ -461,6 +469,7 @@ export class HumidifierAccessory extends BaseAccessory<VeSyncHumidifier, Writes>
     const wasOn = this.on;
     const before = this.mode;
     const wasPaused = wasOn && this.paused;
+    const wasTarget = this.target;
     const resume = wanted && (this.drying || this.dryExpected);
     // Where the user picks the mist level inside the target mode, the slider does not leave it.
     const mistWithTarget = this.device.mistAdjustableInTargetMode && auto !== null;
@@ -488,7 +497,7 @@ export class HumidifierAccessory extends BaseAccessory<VeSyncHumidifier, Writes>
       }
     }
 
-    const run: Run = { mayWake: wanted, modeSent: false, changed: !wasOn, switched: false };
+    const run: Run = { mayWake: wanted, modeSent: false, changed: !wasOn, started: !wasOn, switched: false };
     try {
       if (active === true || (wanted && !wasOn)) {
         await this.setPower(true);
@@ -519,14 +528,22 @@ export class HumidifierAccessory extends BaseAccessory<VeSyncHumidifier, Writes>
       this.pollSoon();
       throw e;
     } finally {
-      if (run.changed && this.on) this.afterChange(wasPaused, run.switched);
+      if (run.changed && this.on) this.afterChange(run, wasPaused, wasTarget);
     }
   }
 
-  private afterChange(wasPaused: boolean, switched: boolean): void {
+  private afterChange({ started, switched }: Run, wasPaused: boolean, wasTarget: number | null): void {
     const mode = this.mode;
     const unknown = mode === null || (this.levels.length > 0 && positive(this.mistLevel) === null);
-    if (wasPaused || this.device.state.autoStopTargetReached || this.takesTarget(mode)) this.refreshPause();
+    // Target changes made before the status catches up are all judged from the same point, so that
+    // commands sent one after another end where the same commands sent together would.
+    let origin: PauseOrigin | null = null;
+    if (!started && !switched) {
+      if (this.estimate) origin = this.estimate.origin;
+      else if (wasTarget !== null) origin = { paused: wasPaused, target: wasTarget };
+    }
+    if (this.estimate) this.estimate.origin = origin;
+    if (wasPaused || this.device.state.autoStopTargetReached || this.takesTarget(mode)) this.refreshPause(origin);
     else if (switched || unknown || selfRegulates(this.plan, mode)) this.pollSoon();
   }
 

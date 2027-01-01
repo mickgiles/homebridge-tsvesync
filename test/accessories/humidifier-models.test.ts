@@ -47,7 +47,7 @@ const SPECS: Record<string, Spec> = {
   Classic200S: { auto: 'auto', levels: 9, min: 30, extras: BASIC },
   Dual200S: { auto: 'auto', levels: 2, min: 30, extras: BASIC },
   'LUH-D301S-WUSR': { auto: 'auto', levels: 2, min: 30, light: 'rgb', shown: [LIGHT], extras: BASIC },
-  'LUH-A602S-WUS': { auto: 'humidity', others: ['sleep'], levels: 9, min: 40, mistInAuto: true, extras: [SLEEP, WARM, ...BASIC] },
+  'LUH-A602S-WUS': { auto: 'humidity', others: ['sleep'], levels: 9, min: 40, mistInAuto: true, extras: [SLEEP, WARM, DISPLAY, TIMER] },
   'LUH-A603S-WUS': { auto: 'humidity', others: ['sleep'], levels: 9, min: 40, mistInAuto: true, extras: [SLEEP, WARM, DISPLAY, TIMER] },
   'LUH-O451S-WEU': { auto: 'auto', levels: 9, min: 40, light: 'rgb', shown: [LIGHT], extras: [WARM, ...BASIC] },
   'LUH-O451S-WUS': { auto: 'auto', others: ['sleep'], levels: 9, min: 40, extras: [SLEEP, WARM, ...BASIC] },
@@ -317,6 +317,41 @@ for (const [model, spec] of Object.entries(SPECS)) {
       const m = await open(model, { mode: auto, autoStop: false });
       await m.set(THRESHOLD, 45);
       assert.equal(m.cached(STATE), spec.extras.includes(STOP) ? 2 : 1);
+    });
+
+    test('the pause estimate follows the band around the target', async () => {
+      const { stop, resume } = (await open(model)).device.autoStopBand;
+      // The lowest target at which a paused unit resumes in a room at 60%.
+      const resumes = Math.max(60 - resume, 61 - stop);
+      const stops = 60 - stop;
+      const quiet = async (v: Setup) => { const m = await open(model, { mode: auto, humidity: 60, ...v }); m.link.pollLater = () => {}; return m; };
+
+      for (const [target, want] of [[stops + 1, 2], [stops, 1]]) {
+        const m = await quiet({ on: false, target });
+        await m.set('Active', 1);
+        assert.equal(m.cached(STATE), want, `on at ${target}`);
+      }
+      const running = await quiet({ target: 75 });
+      await running.set(THRESHOLD, stops + 1);
+      assert.equal(running.cached(STATE), 2);
+      await running.set(THRESHOLD, stops);
+      assert.equal(running.cached(STATE), 1);
+      const paused = await quiet({ target: 45, paused: true });
+      await paused.set(THRESHOLD, resumes - 1);
+      assert.equal(paused.cached(STATE), 1);
+      await paused.set(THRESHOLD, resumes);
+      assert.equal(paused.cached(STATE), 2);
+
+      const high = await quiet({ humidity: 75, target: 55 });
+      await high.scene(['Active', 1], [TARGET, 1], [THRESHOLD, 55]);
+      assert.equal(high.cached(STATE), 2);
+      await high.set(THRESHOLD, 56);
+      assert.equal(high.cached(STATE), 2, 'asking for more does not stop it');
+      const low = await quiet({ humidity: 40, target: 65, paused: true });
+      await low.scene(['Active', 1], [TARGET, 1], [THRESHOLD, 65]);
+      assert.equal(low.cached(STATE), 1);
+      await low.set(THRESHOLD, 64);
+      assert.equal(low.cached(STATE), 1, 'asking for less does not start it');
     });
 
     test('a target on its own enters a mode that takes it', async () => {

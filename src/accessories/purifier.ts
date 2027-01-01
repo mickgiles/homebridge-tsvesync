@@ -1,6 +1,8 @@
 import { NightlightModes, PurifierAutoPreference, PurifierModes, type PurifierState, isNightlightOn } from 'tsvesync';
+import type { SettleGroup } from '../link';
 import { clamp, isNum, slug, titleCase, toBool } from '../util/values';
 import { PurifierBaseAccessory, hasAirQuality } from './airQuality';
+import { CommandError, refusalCode } from './base';
 import { type Notch, notchFor, notchToPercent, optionLabels, percentToNotch, sliderNotches, sliderStep, statusFlag } from './purifier-slider';
 
 type AutoTypeKey = `auto:${string}`;
@@ -23,11 +25,23 @@ type Intent = { mode: 'auto' | 'manual' | 'sleep' | 'turbo' | 'pet'; level?: num
 
 /** How long commanded values are kept on purifiers that report no status lag of their own. */
 const SETTLE_SECONDS = 30;
+type Field = keyof PurifierState;
 /**
- * Fields settled together. The running fan level can differ from the chosen one (Eleva Quiet Period),
- * Core purifiers never report the chosen one, and most report a room size of 0 outside 'efficient'.
+ * The running fan level can differ from the chosen one (Eleva Quiet Period), and a stale read can show a
+ * running level the plugin never saw. So where the chosen level is reported, it alone decides. On every
+ * model, a read from before a change of mode or power says nothing about the level.
  */
-const SETTLE_GROUPS: (keyof PurifierState)[][] = [['fanSetLevel', 'fanLevel'], ['autoPreferenceType', 'autoRoomSize']];
+function levelGroup(reportsSetLevel: boolean): SettleGroup {
+  const fields: Field[] = ['fanSetLevel', 'fanLevel'];
+  const dependsOn: Field[] = ['mode', 'deviceStatus'];
+  return reportsSetLevel ? { fields, lead: fields[0], dependsOn } : { fields, dependsOn };
+}
+/** Most purifiers report a room size of 0 outside 'efficient'. */
+const PREFERENCE_GROUP: Field[] = ['autoPreferenceType', 'autoRoomSize'];
+/** Refusal because the purifier is off. */
+const DEVICE_OFF_CODE = 11005000;
+/** Refusal of a display command while light detection controls the display (Vital 100S). */
+const NOT_SUPPORTED_CODE = 11017000;
 const DIM_BRIGHTNESS = 50;
 const ROOM_SIZE_KEY = 'autoRoomSize';
 
@@ -49,7 +63,7 @@ export class PurifierAccessory extends PurifierBaseAccessory<Writes> {
     this.notches = sliderNotches(d.modes, d.fanLevels);
     // Commanded values stay in driver state while reads lag, so later commands build on them too.
     this.settleFor((positive(d.statusLagSeconds) ?? SETTLE_SECONDS) * 1000);
-    this.link.settleGroups = SETTLE_GROUPS;
+    this.link.settleGroups = [levelGroup(d.reportsFanSetLevel), PREFERENCE_GROUP];
 
     const svc = this.service(this.S.AirPurifier);
     this.bind(svc, Active, { get: () => (d.isOn ? Active.ACTIVE : Active.INACTIVE), write: (v) => ({ active: toBool(v) }) });
@@ -80,7 +94,7 @@ export class PurifierAccessory extends PurifierBaseAccessory<Writes> {
     if (!this.config.separateAirQuality && hasAirQuality(d)) this.addAirQuality(true, this.extra('sensors'));
 
     // Drivers record a change in displaySetStatus only.
-    this.addDisplay(() => (statusFlag(d.state.displaySetStatus) === null ? d.state.displayStatus : d.state.displaySetStatus), (on) => d.toggleDisplay(on));
+    this.addDisplay(() => (statusFlag(d.state.displaySetStatus) === null ? d.state.displayStatus : d.state.displaySetStatus), (on) => this.setDisplay(on));
     this.addTimer();
     this.addNightlight();
     this.addAutoOptions();
@@ -186,6 +200,27 @@ export class PurifierAccessory extends PurifierBaseAccessory<Writes> {
       pet: () => d.setPetMode(),
     };
     return this.cmd(`set ${mode} mode`, commands[mode]());
+  }
+
+  // ---- display ----
+
+  /** Some models refuse display commands while off or asleep, where the display is dark anyway. */
+  private async setDisplay(on: boolean): Promise<boolean> {
+    const d = this.device;
+    const earlier = d.lastResponse;
+    if (await d.toggleDisplay(on)) return true;
+    const r = d.lastResponse;
+    const code = r === earlier ? null : refusalCode(r);
+    if (code === null) return false;
+    if (code === DEVICE_OFF_CODE || !d.isOn || this.mode() === PurifierModes.SLEEP) {
+      this.log.debug(`Display change ignored [${code}]`);
+      return true;
+    }
+    if (code === NOT_SUPPORTED_CODE && this.supports('lightDetection') && statusFlag(d.state.lightDetectionSwitch)) {
+      // `cmd` reports this as the reason the display change failed.
+      throw new CommandError(`light detection controls the display. Turn light detection off to change it [${code}]`);
+    }
+    return false;
   }
 
   // ---- night light ----

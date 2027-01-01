@@ -98,7 +98,7 @@ Keep these files outside the plugin's installation directory and readable only b
 
 | Rule | Matches |
 | --- | --- |
-| `type` | Every device of a type: `purifier`, `humidifier`, `dehumidifier`, `fan`, `outlet`, `switch`, `bulb` or `thermostat`. Plurals and the aliases `air purifier`, `light`, `plug` and `tower fan` also work. |
+| `type` | Every device of a type: `purifier`, `humidifier`, `dehumidifier`, `fan`, `outlet`, `switch`, `bulb` or `thermostat`. |
 | `model` | All or part of a product name or model code, ignoring case, spaces and punctuation. A product name such as `LV600S` or `Vital 200S` covers every variant of that product. A model code such as `LUH-A602S` is compared only with each device's own code. |
 | `name` | The exact device name from the VeSync app, including case. |
 | `namePattern` | A case-sensitive JavaScript regular expression tested against the device name. It matches anywhere in the name unless you anchor it with `^` or `$`. |
@@ -125,7 +125,7 @@ Turning the quota off leaves the other protections in place: the plugin still sp
 
 Homebridge can't ask you for a verification code, so accounts with two-factor authentication sign in once with a command. When a code is needed, the plugin prints that command in the Homebridge log and waits.
 
-1. Save your VeSync email and password in the plugin settings.
+1. Save your VeSync email and password in the plugin settings and restart Homebridge.
 2. Open the terminal in the Homebridge UI, or a shell on the machine running Homebridge. On apt installations, run `sudo hb-shell` first.
 3. Run the command shown in the log. It looks like this:
 
@@ -136,7 +136,7 @@ Homebridge can't ask you for a verification code, so accounts with two-factor au
    `--storage` is the directory that holds Homebridge's `config.json`. If you leave it out, the command looks in `~/.homebridge`, `/var/lib/homebridge` and `/homebridge`, in that order. If the command isn't found, use the longer alternative printed in the log.
 4. Choose a verification method if your account offers more than one, and enter the code. Email codes, authenticator apps and backup codes are supported. Type `r` to resend an email code or `s` to switch methods. If VeSync issues a replacement for a used backup code, the command prints it for you to save.
 
-The command reads your credentials from `config.json`, so you never type the password on the command line. It marks this Homebridge installation as trusted with VeSync, which lets later logins skip verification, and saves the session to `tsvesync/session.json` in the storage directory. If the plugin is waiting for this, it picks up the session within about 15 seconds and no restart is needed.
+The command reads your credentials from `config.json`, so you never type the password on the command line. It marks this Homebridge installation as trusted with VeSync, which lets later logins skip verification, and saves the session to `tsvesync/session.json` in the storage directory. If the plugin is waiting for this, it picks up the session within about 15 seconds and no restart is needed. Otherwise, restart Homebridge to use the session.
 
 The command needs write access to the storage directory, so run it in the Homebridge UI terminal or as the user Homebridge runs as. If you run it as root, it hands the session file to the owner of that directory.
 
@@ -154,12 +154,12 @@ Some controls are hidden by default to keep HomeKit uncluttered. Others are show
 }
 ```
 
-Each key applies to all devices. `"on"` shows the controls wherever a device supports them and `"off"` hides them. `"default"`, or leaving the key out, keeps the default for each kind of device. `true` and `false` work too.
+Each key applies to all devices. `"on"` shows the controls wherever a device supports them and `"off"` hides them. `"default"`, or leaving the key out, keeps the default for each kind of device.
 
 | Key | Controls | On by default for |
 | --- | --- | --- |
 | `display` | Display on/off switch | Tower fan, dehumidifier |
-| `timer` | Countdown timer switch | Tower fan |
+| `timer` | Countdown timer switch | None |
 | `nightlight` | Night light | Humidifiers |
 | `energy` | Power, energy, voltage and current readings on outlets, and load sensing | None |
 | `autoPreference` | Switches for air purifier auto preferences and OdorShield profiles | None |
@@ -205,7 +205,7 @@ Supported models include the Core 200S, 300S, 400S and 600S, Vital 100S and 200S
 
 Optional controls, depending on the model:
 
-- `display`, `timer` and `resetFilter`.
+- `display`, `timer` and `resetFilter`. Some purifiers refuse display changes while off or in Sleep. The plugin ignores that refusal, so a scene that includes it still succeeds. The Vital 100S refuses display changes while Light Detection is on.
 - `nightlight` on the Core 200S, with a dim setting at 50% brightness.
 - `autoPreference` adds one switch per auto preference, such as Auto Quiet. Turning the active one off returns to Default. On Vital Pet models the switches select an OdorShield profile, and turning the active one off switches to Manual.
 - `settings` adds Light Detection, Buzzer, Quiet Period and Auto Clean switches.
@@ -242,7 +242,7 @@ The Home app shows the target humidity slider only in Humidify, which is why the
 
 - **Target humidity.** The slider spans 0–100%, and the plugin limits your choice to what the model accepts: 40–80% on LV600S and OasisMist models and 30–80% on the others. Setting a target on its own, for example with Siri, switches to the mode that follows it.
 - **Mist level.** The speed slider covers the model's mist levels: 1–2 on the Dual 200S and Sprout, and 1–9 on the others. Moving it switches to Manual, except on an LV600S in Humidity mode, which stays in that mode.
-- **Status.** The tile shows Idle when the humidifier has paused at its target, is out of water, or is running a drying cycle.
+- **Status.** The tile shows Idle when the humidifier has paused at its target, is out of water, or is running a drying cycle. After you change the power, mode or target, the plugin estimates whether the humidifier is paused until VeSync reports it. The estimate allows for the range some models keep around the target: the Classic 300S and Dual 200S stop 5% above it and resume 5% below, and the LV600S resumes 5% below.
 - **Water level.** Reads 0% when the tank is empty or removed, and 100% otherwise.
 - **Night light.** Models with a night light get a dimmable light, with color on models that have a color light.
 - **Delayed status.** As with purifiers, VeSync can report old status for about three minutes after a change, and the plugin keeps showing what you set.
@@ -254,7 +254,7 @@ Optional controls:
 - `modes` adds a Sleep Mode switch. Turning a mode switch off returns to the mode that follows the target.
 - `warmMist` adds a Warm Mist control with three levels on LV600S and OasisMist 450S and 600S models. It appears as a fan, because HomeKit has no warm mist control. Turning it on also turns the humidifier on and resumes the previous level, which the slider keeps showing while warm mist is off.
 - `display` and `timer`.
-- `settings` adds Auto Stop, which stops misting at the target, and Auto Dry, which dries the filters after the humidifier turns off.
+- `settings` adds Auto Stop, which stops misting at the target, and Auto Dry, which dries the filters after the humidifier turns off. The LV600S always stops at its target and has no Auto Stop switch.
 
 ### Dehumidifiers
 
@@ -268,8 +268,9 @@ The LTF-F422S tower fan and the LPF-R432S pedestal fan have 12 speeds and a temp
 
 - Each mode has its own switch: Turbo, Auto and Sleep on the tower fan, and Turbo, Eco and Sleep on the pedestal fan. Turning off the active mode, or moving the speed slider, returns to Normal.
 - While the fan is off, the slider keeps showing its speed. Turning the fan back on resumes its previous mode.
-- On the tower fan, HomeKit's oscillation control turns oscillation on and off. The rotation direction control does the same, for automations created with older versions. The tower fan also has Display and Timer switches, and an optional Mute switch under `settings`.
+- On the tower fan, HomeKit's oscillation control turns oscillation on and off. The rotation direction control does the same, for automations created with older versions. The tower fan also has a Display switch and an optional Mute switch under `settings`.
 - On the pedestal fan, HomeKit's oscillation control moves it horizontally and a Vertical Oscillation switch moves it vertically.
+- Fans have no Timer switch. The tower fan rejects the timer commands known so far.
 
 ### Thermostats
 
@@ -324,21 +325,34 @@ Air fryers are not exposed in HomeKit. The plugin skips them and any model it do
 
 ## Upgrading from 1.x
 
-Update the plugin and restart Homebridge. Your configuration, saved session and accessories carry over, and accessories keep their identity, so rooms and most scenes and automations continue to work. Check the following before or right after you upgrade.
+Update the plugin and restart Homebridge. Your configuration, saved session and accessories carry over, and accessories keep their identity, so rooms and most scenes and automations continue to work. Check the following before or right after you upgrade. If you might return to version 1, also read [Going back to 1.x](#going-back-to-1x) first.
 
 - **Requirements.** Version 2 needs Node.js 22.12 or later and Homebridge 1.8.0 or later.
 - **Humidifier modes.** On every model except the Dual 200S, version 1 mapped HomeKit Auto to the humidifier's auto mode. Version 2 maps Humidify to that mode. Scenes and automations that set a humidifier mode will select the opposite one until you update them. To keep the old mapping, set `legacyHumidifierModes` to `true`. That setting applies to all humidifiers, including the Dual 200S, which already used the new mapping in 1.4.9 and later.
 - **Superior 6000S.** The mode that follows your target is now Humidity mode. The unit's own Auto mode, which version 1 selected, is on a separate Auto Mode switch.
-- **Exclusion rules.** `exclude.type` rules and product names in `exclude.model`, such as `LV600S`, had no effect in version 1. They work now and remove matching accessories. Review `exclude` before upgrading.
+- **Exclusion rules.** `exclude.type` rules and product names in `exclude.model`, such as `LV600S`, had no effect in version 1. They work now and remove matching accessories. Some `exclude.model` rules that worked in version 1 now match more devices. `Core200S`, `Core300S`, `Core400S`, `Core600S`, `Classic300S` and `Dual200S`, and the beginning of one of them such as `Core`, now cover every model code of that product. For example, `Core300S` also excludes `LAP-C301S` purifiers. To exclude a single device, use [`exclude.id`](#excluding-devices). Review `exclude` before upgrading.
 - **Update interval.** `updateInterval` now accepts 120 to 3600 seconds. Lower values from older configurations are raised to 120, the same minimum version 1 already enforced.
 - **Removed settings.** `retry` and `quotaManagement.priorityMethods` are ignored and can be deleted. Commands are always sent, even when the quota is used up.
 - **Filter readings.** On most purifiers, filter life and the change-filter alert moved from the purifier service to a linked Filter Maintenance service. Recreate any automations that used them.
 - **LV-PUR131S.** Child lock and the PM2.5 reading are removed. There was no evidence that the child lock command used in version 1 worked, and the device reports only an air quality level. Sleep is now the lowest step of the speed slider, so the three fan levels moved to 50%, 75% and 100%.
+- **Tower fan timer.** The Timer switch on the LTF-F422S is removed, because the fan rejects the timer commands version 1 sent.
 - **Other air quality changes.** The PM10 reading on the Core 600S and Vital 100S and 200S is gone because those models don't measure it. The empty air quality accessory on LAP-C201S and LAP-C202S purifiers is removed.
 - **Unlisted models.** Version 1 guessed a driver for unknown models from a short prefix such as `LAP` or `LUH`. Version 2 skips unknown models. An accessory created that way stays in HomeKit as No Response until you [remove it](#removing-devices).
 - **Offline devices** now show No Response.
 - **New default controls.** Humidifiers gain night light, child lock, filter and temperature controls where the model has them. You can hide night lights and sensors under `extras`.
 - **Color temperature.** The range is now 154–370 mireds (6500–2700 K), down from 140–500. Scenes saved with a value outside that range need to be saved again.
+
+### Going back to 1.x
+
+Download a backup in the Homebridge UI before you upgrade. Restoring it brings back version 1 with your earlier configuration and accessories.
+
+If you reinstall version 1 without a backup, it keeps your session and controls the devices it supports. Controls and accessories that only version 2 provides stay in HomeKit but stop working, and devices excluded by type or by product name reappear. To remove the controls that can be hidden:
+
+1. Under `extras`, set `nightlight` to `"off"` and every control you turned on back to `"default"`.
+2. If you have a Superior 6000S, also set `modes` and `sensors` to `"off"`. This hides its Auto Mode switch and temperature sensor. It also hides mode switches and sensors on your other devices, such as Pet Mode on Vital purifiers. Version 1 adds those back, but their automations may need to be set up again.
+3. Restart Homebridge once, then install version 1.
+
+A few additions can't be hidden, such as child lock and filter life on the Superior 6000S and the carbon filter on the Eleva 300X. Removing the affected accessory from the cache in the Homebridge UI clears them, along with its room assignment and automations.
 
 ## Removing devices
 
@@ -398,7 +412,7 @@ VeSync runs two regional servers. `countryCode` decides which one the plugin con
 
 If your account belongs to the other region, VeSync says so during login and the plugin switches automatically.
 
-If the log says "VeSync reported a region conflict for this account", the plugin stops retrying. Set `countryCode` to the country where you created your VeSync account and restart Homebridge. Use `GB` for the United Kingdom. If your country isn't in the Homebridge UI list, enter its two-letter code in `config.json`.
+If the log says "VeSync reported a region conflict for this account", the plugin stops retrying. Set `countryCode` to the country where you created your VeSync account and restart Homebridge. Use `GB` for the United Kingdom.
 
 ### Rate limits
 

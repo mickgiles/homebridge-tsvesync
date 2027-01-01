@@ -2,14 +2,33 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
-import { DEFAULT_UPDATE_INTERVAL, DEVICE_TYPES, EXTRAS, MAX_UPDATE_INTERVAL, MIN_UPDATE_INTERVAL, exclusionReason, parseConfig } from '../src/config';
+import { DEFAULT_UPDATE_INTERVAL, DEVICE_TYPES, EXTRAS, LEGACY_MIN_UPDATE_INTERVAL, MAX_UPDATE_INTERVAL, MIN_UPDATE_INTERVAL, exclusionReason, parseConfig } from '../src/config';
 import { PLATFORM_NAME } from '../src/settings';
-import { type Json, ROOT, testLog } from './helpers/harness';
+import { type Json, ROOT, mount, testLog } from './helpers/harness';
 
 const text = readFileSync(join(ROOT, 'config.schema.json'), 'utf8');
 const schema: Json = JSON.parse(text);
 const props: Json = schema.schema.properties;
 const source = readFileSync(join(ROOT, 'src/config.ts'), 'utf8');
+const DOCS = ['README.md', 'docs/DEVICES.md'];
+const doc = (file: string): string => readFileSync(join(ROOT, file), 'utf8');
+
+/** Text under a Markdown heading, up to the next heading of the same or a higher level. */
+function section(file: string, heading: string): string {
+  const all = doc(file);
+  const m = new RegExp(`^(#+) ${heading.replace(/\./g, '\\.')}$`, 'm').exec(all);
+  assert.ok(m, `${file} has no section "${heading}"`);
+  const rest = all.slice(m.index + m[0].length);
+  const end = rest.search(new RegExp(`^#{1,${m[1].length}} `, 'm'));
+  return end < 0 ? rest : rest.slice(0, end);
+}
+const ticked = (s: string): string[] => [...s.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+/** Configuration fragments shown in the README. */
+const examples = (): Json[] => [...doc('README.md').matchAll(/```json\n([\s\S]*?)```/g)].map((m) => {
+  const body = m[1].trim();
+  const parsed = JSON.parse(body.startsWith('{') ? body : `{${body}}`);
+  return parsed.platforms?.[0] ?? parsed;
+});
 
 const keysRead = (obj: string): string[] => [...new Set([...source.matchAll(new RegExp(`\\b${obj}\\.(\\w+)`, 'g'))].map((m) => m[1]))];
 const sorted = (xs: Iterable<string>) => [...xs].sort();
@@ -67,15 +86,42 @@ describe('config.schema.json', () => {
     assert.equal(props.quotaManagement.properties.bufferPercentage.default, config.quota.percent);
   });
 
-  test('update interval range', () => {
+  test('update interval range includes the values 1.x saved', () => {
     const u = props.updateInterval;
-    assert.deepEqual([u.type, u.default, u.minimum, u.maximum], ['integer', DEFAULT_UPDATE_INTERVAL, MIN_UPDATE_INTERVAL, MAX_UPDATE_INTERVAL]);
-    assert.deepEqual([u.minimum, u.maximum], [120, 3600]);
+    assert.deepEqual([u.type, u.default, u.minimum, u.maximum], ['integer', DEFAULT_UPDATE_INTERVAL, LEGACY_MIN_UPDATE_INTERVAL, MAX_UPDATE_INTERVAL]);
+    assert.deepEqual([u.minimum, u.default, u.maximum], [10, 120, 3600]);
+    assert.match(u.description, /120 to 3600/);
+    assert.match(u.description, /count as 120/);
+    // 30 was the 1.x default, and 60 and 900 were limits in early releases.
+    for (const v of [u.minimum, 30, 60, 119, 120, 600, 900, u.maximum]) {
+      const { config, log } = parse({ updateInterval: v });
+      assert.equal(config.updateInterval, Math.max(v, MIN_UPDATE_INTERVAL), String(v));
+      assert.equal(log.text('warn'), '', String(v));
+    }
+    for (const v of [u.minimum - 1, u.maximum + 1]) assert.notEqual(parse({ updateInterval: v }).log.text('warn'), '', String(v));
+  });
+
+  test('a configuration saved by the 1.x settings form passes validation', () => {
+    const legacy = {
+      platform: 'TSVESyncPlatform', name: 'TSVESync', username: 'u@example.com', password: 'pw', updateInterval: 30, debug: false,
+      countryCode: 'US', exclude: { type: ['fan', 'outlet', 'switch', 'bulb', 'humidifier', 'purifier'], model: ['Core300S'] },
+      retry: { maxRetries: 3, initialDelay: 2000, maxDelay: 10000 },
+      quotaManagement: { enabled: true, bufferPercentage: 95, priorityMethods: ['turnOn', 'turnOff'] },
+    };
+    // The checks the Homebridge UI makes. It ignores settings the schema does not list.
+    const check = (s: Json, v: any, at: string): void => {
+      if (s.type === 'object') {
+        for (const [k, sub] of Object.entries<Json>(s.properties)) if (v[k] !== undefined) check(sub, v[k], `${at}.${k}`);
+      } else if (s.type === 'array') v.forEach((x: unknown, i: number) => check(s.items, x, `${at}[${i}]`));
+      else if (s.type === 'integer') assert.ok(Number.isInteger(v) && v >= s.minimum && v <= s.maximum, `${at} = ${v}`);
+      else assert.equal(typeof v, s.type, at);
+      if (s.enum) assert.ok(s.enum.includes(v), `${at} = ${v}`);
+    };
+    check(schema.schema, legacy, 'config');
   });
 
   test('numeric limits match the parser', () => {
     const cases: [Json, (n: number) => Json][] = [
-      [props.updateInterval, (n) => ({ updateInterval: n })],
       [props.removeMissingAfterDays, (n) => ({ removeMissingAfterDays: n })],
       [props.quotaManagement.properties.bufferPercentage, (n) => ({ quotaManagement: { bufferPercentage: n } })],
     ];
@@ -83,7 +129,7 @@ describe('config.schema.json', () => {
       assert.equal(s.type, 'integer');
       assert.equal(parse(make(s.minimum)).log.text(), '');
       assert.equal(parse(make(s.maximum)).log.text(), '');
-      assert.notEqual(parse(make(s.minimum - 1)).log.text(), '');
+      assert.notEqual(parse(make(s.minimum - 1)).log.text('warn'), '');
       assert.notEqual(parse(make(s.maximum + 1)).log.text('warn'), '');
     }
   });
@@ -118,6 +164,14 @@ describe('config.schema.json', () => {
     assert.match(schema.headerDisplay, /sudo hb-shell/);
   });
 
+  test('asks for a restart before the login command', () => {
+    // The plugin looks for the session only once it runs with the saved settings.
+    assert.match(schema.headerDisplay, /save these settings, restart Homebridge and then run `homebridge-tsvesync login`/);
+    const steps = section('README.md', 'Two-factor authentication');
+    assert.match(steps, /^1\. .*restart Homebridge/m);
+    assert.match(steps, /Otherwise, restart Homebridge/);
+  });
+
   test('extras offer the device default, on and off', () => {
     for (const [k, desc] of Object.entries(EXTRAS)) {
       const s = props.extras.properties[k];
@@ -139,8 +193,25 @@ describe('config.schema.json', () => {
 
   test('the documentation offers no shorthand for extras, which the form would erase', () => {
     assert.equal(props.extras.type, 'object');
-    for (const file of ['README.md', 'docs/DEVICES.md']) {
-      assert.equal(/"?extras"?\s*[:=]\s*`?true/.exec(readFileSync(join(ROOT, file), 'utf8'))?.[0], undefined, file);
+    for (const file of DOCS) {
+      assert.equal(/"?extras"?\s*[:=]\s*`?true/.exec(doc(file))?.[0], undefined, file);
+    }
+  });
+
+  test('the documentation offers no booleans under extras, which the form rejects', () => {
+    const key = `(?:${Object.keys(EXTRAS).join('|')})`;
+    const assigned = new RegExp(`(?:extras\\.${key}|["'\`]${key}["'\`])\`?\\s*(?:[:=]|to|as)\\s*[\`"']?(?:true|false)\\b`);
+    for (const file of DOCS) {
+      assert.equal(assigned.exec(doc(file))?.[0], undefined, file);
+      const intro = section(file, 'Optional controls').split(/^#|^\|/m)[0];
+      assert.match(intro, /"on"/, file);
+      assert.equal(/true|false|boolean/i.exec(intro)?.[0], undefined, file);
+    }
+    assert.doesNotMatch(props.extras.description, /true|false|boolean/i);
+    const shown = examples().filter((e) => e.extras);
+    assert.ok(shown.length > 0);
+    for (const e of shown) {
+      for (const [k, v] of Object.entries(e.extras)) assert.ok(props.extras.properties[k]?.enum.includes(v), `extras.${k} = ${v}`);
     }
   });
 
@@ -149,6 +220,20 @@ describe('config.schema.json', () => {
     assert.deepEqual(sorted(types), sorted(DEVICE_TYPES));
     for (const t of types) {
       assert.ok(exclusionReason(parse({ exclude: { type: [t] } }).config.exclude, { cid: 'c', productType: t }), t);
+    }
+  });
+
+  test('the documentation offers only those types, because the form drops any other', () => {
+    const types: string[] = props.exclude.properties.type.items.enum;
+    const rules = section('README.md', 'Excluding devices');
+    const row = rules.split('\n').find((l) => l.startsWith('| `type` |'));
+    assert.ok(row, 'no row for exclude.type');
+    assert.deepEqual(sorted(ticked(row).slice(1)), sorted(types));
+    for (const s of [rules, props.exclude.properties.type.description]) assert.equal(/alias|plural/i.exec(s)?.[0], undefined);
+    for (const file of DOCS) {
+      for (const m of doc(file).matchAll(/"type"\s*:\s*(\[[^\]]*\])/g)) {
+        for (const t of JSON.parse(m[1])) assert.ok(types.includes(t), `${file}: ${t}`);
+      }
     }
   });
 
@@ -162,12 +247,60 @@ describe('config.schema.json', () => {
     }
   });
 
-  test('keeps the country list', () => {
+  test('lists every ISO 3166-1 country', () => {
     const codes: string[] = props.countryCode.enum;
-    assert.equal(codes.length, 77);
+    const choices: { value: string; name: string }[] = props.countryCode['x-schema-form'].titleMap;
+    assert.equal(codes.length, 249);
     assert.equal(new Set(codes).size, codes.length);
-    for (const c of ['US', 'CA', 'MX', 'JP', 'GB', 'DE', 'AU', 'DZ', 'VN']) assert.ok(codes.includes(c), c);
-    assert.deepEqual(sorted(props.countryCode['x-schema-form'].titleMap.map((o: Json) => o.value)), sorted(codes));
-    for (const c of codes) assert.equal(parse({ countryCode: c }).config.countryCode, c);
+    assert.equal(new Set(choices.map((o) => o.name)).size, codes.length);
+    assert.deepEqual(choices.map((o) => o.value), codes);
+    for (const c of codes) {
+      assert.match(c, /^[A-Z]{2}$/);
+      assert.equal(parse({ countryCode: c }).config.countryCode, c);
+    }
+    for (const c of ['CY', 'LU', 'MT', 'RS', 'CR', 'PA', 'PR', 'AF', 'ZW']) assert.ok(codes.includes(c), c);
+    // Every code offered by 1.x, so that saved configurations stay valid.
+    const legacy = 'DZ AR AU AT BH BY BE BO BR BG CA CL CN CO HR CZ DK EC EG EE FI FR DE GR HK HU IS IN ID IE IL IT JP JO KZ KE KW LV LB '
+      + 'LT MY MX MA NL NZ NG NO OM PY PE PH PL PT QA RO RU SA SG SK SI ZA KR ES SE CH TW TH TN TR UA AE GB US UY UZ VE VN';
+    for (const c of legacy.split(' ')) assert.ok(codes.includes(c), c);
+    const name = (c: string) => choices.find((o) => o.value === c)?.name;
+    assert.deepEqual(['CZ', 'HK', 'RU', 'KR', 'TW', 'TR', 'GB', 'US'].map(name),
+      ['Czech Republic', 'Hong Kong', 'Russia', 'South Korea', 'Taiwan', 'Turkey', 'United Kingdom', 'United States']);
+    const order = choices.map((o) => o.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase());
+    assert.deepEqual(order, sorted(order));
+  });
+
+  test('the documentation names only listed countries', () => {
+    const codes: string[] = props.countryCode.enum;
+    const regions = section('README.md', 'Regions and country codes');
+    const named = ticked(regions).filter((t) => /^[A-Z]{2}$/.test(t));
+    assert.ok(named.length > 0);
+    for (const c of [...named, ...examples().flatMap((e) => e.countryCode ?? [])]) assert.ok(codes.includes(c), c);
+    // With the full list there is no reason to send anyone to config.json for a code the form rejects.
+    assert.equal(/isn.t in the|not in the|unlisted/i.exec(regions)?.[0], undefined);
+  });
+
+  test('explains how to go back to 1.x', async () => {
+    assert.match(section('README.md', 'Upgrading from 1.x'), /\(#going-back-to-1x\)/);
+    const note = section('README.md', 'Going back to 1.x');
+    assert.match(note, /backup/);
+    assert.match(note, /Restart Homebridge once/);
+    const words = ticked(note);
+    const values = words.filter((w) => w.startsWith('"')).map((w) => JSON.parse(w));
+    const keys = words.filter((w) => !w.startsWith('"') && w !== 'extras');
+    assert.deepEqual(sorted(keys), ['modes', 'nightlight', 'sensors']);
+    for (const k of keys) {
+      for (const v of values) assert.ok(props.extras.properties[k].enum.includes(v), `extras.${k} = ${v}`);
+    }
+    // Following the advice removes the controls 1.x would leave behind.
+    const config = { extras: Object.fromEntries(keys.map((k) => [k, 'off'])) };
+    const classic = await mount('Classic300S');
+    assert.ok(classic.find('night-light'));
+    assert.equal((await classic.remount({ config })).find('night-light'), undefined);
+    const superior = await mount('LEH-S601S');
+    assert.ok(superior.find('temperature') && superior.find('Switch'));
+    const after = await superior.remount({ config });
+    assert.equal(after.find('temperature'), undefined);
+    assert.equal(after.find('Switch'), undefined);
   });
 });

@@ -46,7 +46,7 @@ const MODELS: Record<string, Model> = {
   Core600S: core(FIVE),
   'LV-PUR131S': { api: '131', notches: FOUR, services: ['filter'], extras: ['display'], lock: false },
   'LV-RH131S': { api: 'rh131', notches: FOUR, services: ['filter'], extras: ['display'], manualMode: true },
-  'LAP-V102S': v2(FIVE, PREFS, { services: ['filter', 'pet-mode'] }),
+  'LAP-V102S': v2(FIVE, [...PREFS, 'light-detection'], { services: ['filter', 'pet-mode'] }),
   'LAP-V201S': v2(FIVE, [...PREFS, 'light-detection'], { services: ['filter', 'pet-mode'] }),
   EL551S: v2([[20, 'sleep'], [40, 1], [60, 2], [80, 3], [100, 'turbo']], ['light-detection']),
   'LAP-B851S-WUS': v2([[25, 1], [50, 2], [75, 3], [100, 4]], PREFS, { filter: 72 }),

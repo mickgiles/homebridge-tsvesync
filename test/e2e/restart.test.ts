@@ -100,18 +100,18 @@ describe('restart', () => {
   });
 
   test('saved settings survive', async () => {
-    const cloud = account(['LTF-F422S', 'XYD0001']);
-    const [fan, bulb] = cloud.devices;
-    const first = await boot({ cloud });
-    await ctl(first, fan).set('SetDuration', 1200, 'timer');
+    const cloud = account(['LAP-V201S', 'XYD0001']);
+    const [purifier, bulb] = cloud.devices;
+    const first = await boot({ cloud, config: { extras: { timer: true } } });
+    await ctl(first, purifier).set('SetDuration', 1200, 'timer');
     await ctl(first, bulb).scene(['Hue', 200], ['Saturation', 60]);
     await settle(first);
     const h = await reboot(first);
-    assert.equal(await ctl(h, fan).get('SetDuration', 'timer'), 1200);
+    assert.equal(await ctl(h, purifier).get('SetDuration', 'timer'), 1200);
     assert.equal(await ctl(h, bulb).get('Hue'), 200);
     assert.equal(await ctl(h, bulb).get('Saturation'), 60);
-    await ctl(h, fan).set('On', true, 'timer');
-    assert.equal(fan.timer?.total, 1200);
+    await ctl(h, purifier).set('On', true, 'timer');
+    assert.equal(purifier.timer?.total, 1200);
     assertClean(h);
   });
 

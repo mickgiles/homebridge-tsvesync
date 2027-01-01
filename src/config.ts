@@ -6,8 +6,11 @@ import type { Log } from './util/log';
 export const MIN_UPDATE_INTERVAL = 120;
 export const MAX_UPDATE_INTERVAL = 3600;
 export const DEFAULT_UPDATE_INTERVAL = 120;
-/** Shortest interval 1.x offered. Values from here up to the minimum are expected in upgraded configs. */
-const LEGACY_MIN_UPDATE_INTERVAL = 10;
+/**
+ * Shortest interval 1.x offered. Values from here up to the minimum are expected in upgraded configs,
+ * so `config.schema.json` accepts them too. Otherwise the Homebridge UI reports those configs as invalid.
+ */
+export const LEGACY_MIN_UPDATE_INTERVAL = 10;
 export const BASE_QUOTA = 3200;
 export const QUOTA_PER_DEVICE = 1500;
 
@@ -96,6 +99,7 @@ function updateInterval(v: unknown, log: Log): number {
 /**
  * An optional control: a boolean, or one of the choices the settings form saves.
  * The form rewrites a hand-written boolean as the text "true" or "false".
+ * Leave booleans undocumented: the form reports them as invalid.
  */
 function extra(v: unknown, key: string, log: Log): boolean | undefined {
   if (v === undefined || v === null) return undefined;
@@ -104,7 +108,7 @@ function extra(v: unknown, key: string, log: Log): boolean | undefined {
   if (choice === 'default') return undefined;
   if (choice === 'on' || choice === 'true') return true;
   if (choice === 'off' || choice === 'false') return false;
-  log.warn(`Ignoring ${key}: expected "default", "on", "off", true or false`);
+  log.warn(`Ignoring ${key}: expected "default", "on" or "off"`);
   return undefined;
 }
 
@@ -208,6 +212,7 @@ export const deviceKey = (d: { cid: string; subDeviceNo?: number | null }): stri
   d.subDeviceNo ? `${d.cid}_${d.subDeviceNo}` : d.cid;
 
 const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+// Aliases and plurals are tolerated. Leave them undocumented: the settings form rejects them and drops them on the next change.
 const TYPE_ALIASES: Record<string, string> = { airpurifier: 'purifier', light: 'bulb', plug: 'outlet', towerfan: 'fan' };
 
 function typeMatches(wanted: string, type: string | undefined, deviceType: string): boolean {
@@ -248,7 +253,8 @@ function modelMatches(wanted: string, deviceType: string, entry: DeviceMapEntry 
   if (isModelCode(w)) {
     // "Core 300S" names one product, not also "Core 300S MaxAQ".
     if (NAMED_CODES.has(w)) return names.includes(w);
-    if (![...NAMED_CODES].some((n) => n.startsWith(w))) return false;
+    // Likewise "Classic" names the Classic humidifiers, not also the "Classic 42-Inch Tower Fan".
+    return names.some((n) => NAMED_CODES.has(n) && n.startsWith(w));
   }
   return names.some((n) => n.includes(w));
 }

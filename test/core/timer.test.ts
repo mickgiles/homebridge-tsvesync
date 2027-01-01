@@ -5,7 +5,8 @@ import { BaseAccessory } from '../../src/accessories/base';
 import { C, type CloudDevice, CODES, type Json, type MountOptions, type Mounted, S, hap, mount, newAccessory, rejectsHap, serialize } from '../helpers/harness';
 
 const PURIFIER = 'Core300S';
-const FAN = 'LTF-F422S';
+// Unlike a purifier's, this driver's timer turns a stopped device on.
+const OUTLET = 'ESW10-USA';
 const T0 = 1_800_000_000_000;
 
 class Timed extends BaseAccessory<any, { active: boolean }> {
@@ -83,6 +84,13 @@ describe('timer availability', () => {
     assert.equal(m.find('timer'), undefined);
   });
 
+  test('absent on a driver whose timer commands are withdrawn', async () => {
+    const m = await open({ config: { extras: true }, prepare: running(900) }, 'LTF-F422S');
+    assert.equal(m.find('timer'), undefined);
+    await m.report();
+    assert.deepEqual(ops(m), []);
+  });
+
   test('exposes a switch, a duration and a countdown', async () => {
     const m = await open();
     assert.equal(m.cached('Name', 'timer'), 'Timer');
@@ -96,7 +104,7 @@ describe('timer availability', () => {
   });
 });
 
-for (const model of [PURIFIER, FAN]) {
+for (const model of [PURIFIER, OUTLET]) {
   describe(`timer lifecycle on ${model}`, () => {
     test('arm, observe and cancel', async (t) => {
       freeze(t);
@@ -160,7 +168,7 @@ for (const model of [PURIFIER, FAN]) {
     });
 
     test('a scene that powers on and arms the timer powers on first', async () => {
-      const m = await open({ status: { enabled: false, powerSwitch: 0 } }, model);
+      const m = await open({ status: { enabled: false } }, model);
       assert.equal(m.device.isOn, false);
       await m.scene(['On', true, 'timer'], ['Active', 1]);
       assert.deepEqual(ops(m), ['setSwitch', 'set']);
@@ -169,6 +177,15 @@ for (const model of [PURIFIER, FAN]) {
     });
   });
 }
+
+test('a timer armed alongside power off schedules power on', async () => {
+  const m = await open({}, OUTLET);
+  await m.scene(['On', true, 'timer'], ['Active', 0]);
+  assert.deepEqual(ops(m), ['setSwitch', 'set']);
+  assert.equal(m.cloud.timer?.action, 'on');
+  assert.equal(m.device.isOn, false);
+  assert.equal(m.cached('On', 'timer'), true);
+});
 
 describe('timer duration', () => {
   test('setting a duration while idle only stores it', async () => {
@@ -240,7 +257,7 @@ describe('timer duration', () => {
   });
 
   test('reads the duration saved by 1.x', async () => {
-    const m = await open({ cached: withContext({ fanTimerDuration: 7200 }) }, FAN);
+    const m = await open({ cached: withContext({ fanTimerDuration: 7200 }) }, OUTLET);
     assert.equal(await duration(m), 7200);
     await setFor(m, 5400);
     assert.equal(await duration(await m.remount()), 5400);
@@ -264,7 +281,7 @@ describe('timer duration', () => {
     s.getCharacteristic(C.SetDuration).updateValue(1800);
     s.getCharacteristic(C.SetDuration).setProps({ minValue: 60, maxValue: 43200, minStep: 1 });
     s.getCharacteristic(C.RemainingDuration).setProps({ minValue: 0, maxValue: 43200, minStep: 1 });
-    const m = await open({ cached: serialize(a) }, FAN);
+    const m = await open({ cached: serialize(a) }, OUTLET);
     assert.equal(m.describe(), 'Fanv2, Switch:timer');
     assert.equal(await duration(m), 1800);
     await turn(m, true);

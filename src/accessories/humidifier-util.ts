@@ -1,4 +1,4 @@
-import { DeviceStatus, HumidifierModes, type ResponseInfo, hsvToRgb, isOnStatus, rgbToHsv } from 'tsvesync';
+import { type AutoStopBand, DeviceStatus, HumidifierModes, hsvToRgb, isOnStatus, rgbToHsv } from 'tsvesync';
 import { clamp, isNum } from '../util/values';
 
 /** On/off status as a boolean, or null when unknown. */
@@ -35,12 +35,21 @@ export function planModes(modes: readonly string[], targets: readonly string[]):
 export const selfRegulates = (plan: ModePlan, mode: string | null): boolean =>
   mode !== null && isAutomatic(mode) && plan.targets.length > 0 && !plan.targets.includes(mode);
 
-/** The code with which the device itself refused a command, or null for any other outcome. */
-export function refusalCode(r: ResponseInfo | null): number | null {
-  if (!r || !r.deviceOnline || !isNum(r.code) || r.code === 0) return null;
-  const body = r.responseData as { code?: unknown; result?: { code?: unknown } | null } | undefined;
-  const inner = body?.result?.code;
-  return Number(body?.code ?? 0) === 0 && isNum(inner) && inner !== 0 ? inner : null;
+/** What a humidifier was doing, and at which target, before its target alone was changed. */
+export interface PauseOrigin { paused: boolean; target: number }
+
+/**
+ * Whether a humidifier is likely paused at `target`. A unit that has just started (`origin` null) runs until the
+ * humidity reaches the upper edge of the band. Otherwise it stays as it was at `origin`, unless the target moved
+ * in the direction that explains a change and the humidity is at or past the matching edge.
+ */
+export function estimatePause({ stop, resume }: AutoStopBand, humidity: number, target: number, origin: PauseOrigin | null): boolean {
+  const stops = humidity >= target + stop;
+  if (!origin) return stops;
+  if (!origin.paused) return target < origin.target && stops;
+  // Without a band both edges meet, and the unit resumes only below the target.
+  const resumes = !stops && humidity <= target + resume;
+  return !(target > origin.target && resumes);
 }
 
 /** Position 1-100 on a slider for a device brightness between `min` and 100. */

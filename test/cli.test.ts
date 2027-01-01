@@ -53,6 +53,8 @@ describe('cli usage', () => {
       const r = await cli(argv);
       assert.equal(r.code, 0);
       assert.match(r.out, /homebridge-tsvesync login \[--storage/);
+      const help = r.out.replace(/\s+/g, ' ');
+      assert.match(help, /If the Homebridge log asked for this command, .* without a restart\. Otherwise restart Homebridge/);
     }
   });
 
@@ -192,7 +194,19 @@ describe('cli login', () => {
     assert.equal(s.username, USER);
     assert.equal(cloud.to(PATHS.trust)[0].body.deviceId, s.terminalId);
     assert.ok(r.out.includes(sessionFile(dir)));
-    assert.match(r.out, /No restart is needed/);
+    assert.match(r.out, /If the Homebridge log asked for this command, the plugin connects within a few seconds\./);
+  });
+
+  test('does not promise that no restart is needed', async () => {
+    // No plugin is running here, as on a first install or after a rejected password.
+    for (const twoFactor of [null, ['otp']]) {
+      const cloud = new AuthCloud();
+      cloud.twoFactor = twoFactor;
+      const r = await cli(['login', '--storage', storage()], { cloud, answers: [GOOD_CODE] });
+      assert.equal(r.code, 0, r.err);
+      assert.match(r.out, /Otherwise restart Homebridge\./);
+      assert.doesNotMatch(r.out, /No restart is needed|will pick up the session/);
+    }
   });
 
   test('lets the user choose a method and retry a wrong code', async () => {
@@ -234,7 +248,7 @@ describe('cli login', () => {
     cloud.twoFactor = ['otp'];
     const r2 = await cli(['login', '--storage', storage()], { cloud, answers: [GOOD_CODE] });
     assert.equal(r2.code, 1);
-    assert.doesNotMatch(r2.out, /No restart/);
+    assert.doesNotMatch(r2.out, /restart Homebridge/);
   });
 
   test('a failed trust request still leaves a usable session', async () => {

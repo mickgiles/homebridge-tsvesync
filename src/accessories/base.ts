@@ -1,5 +1,5 @@
 import type { Characteristic, CharacteristicProps, CharacteristicValue, HAP, PlatformAccessory, Service, WithUUID } from 'homebridge';
-import type { VeSyncBaseDevice } from 'tsvesync';
+import type { ResponseInfo, VeSyncBaseDevice } from 'tsvesync';
 import type { Config, Extra } from '../config';
 import type { DeviceLink, LinkMember } from '../link';
 import { type Log, errorMessage } from '../util/log';
@@ -58,6 +58,14 @@ interface Bound {
 }
 
 export class CommandError extends Error {}
+
+/** The code with which the device itself refused a command, or null for any other outcome. */
+export function refusalCode(r: ResponseInfo | null): number | null {
+  if (!r || !r.deviceOnline || !isNum(r.code) || r.code === 0) return null;
+  const body = r.responseData as { code?: unknown; result?: { code?: unknown } | null } | undefined;
+  const inner = body?.result?.code;
+  return Number(body?.code ?? 0) === 0 && isNum(inner) && inner !== 0 ? inner : null;
+}
 
 /** HAP gives up on a write after 9 seconds. VeSync reports a device timeout after about 7.5. */
 export const WRITE_TIMEOUT_MS = 8500;

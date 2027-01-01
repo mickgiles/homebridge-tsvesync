@@ -98,7 +98,9 @@ export class CloudDevice {
     const t = this.timerReply(call, sig);
     if (t) return t;
     if (call.op === 'setLightStatusV2') {
-      for (const [k, v] of Object.entries(call.data)) if (v !== '' && k !== 'force') this.status[k] = v;
+      // The bulb takes its level from `brightness` alone and reports it in `value` too.
+      for (const [k, v] of Object.entries(call.data)) if (v !== '' && k !== 'force' && k !== 'value') this.status[k] = v;
+      if (call.data.brightness !== '') this.status.value = this.status.brightness;
       return v2(structuredClone(this.status));
     }
     return structuredClone(sig in this.fx.replies ? this.fx.replies[sig] : this.fx.success);
@@ -130,6 +132,12 @@ export class CloudDevice {
     }
     if (call.path.endsWith('/timer/getTimers')) {
       const t = this.timer;
+      if (this.fx.className === 'VeSyncBulbESL100') {
+        // The shape a real ESL100 answers with: one object, or null when idle.
+        const id = String(t?.id);
+        const timers = t ? { timerId: id, timerID: id, counterTimer: String(t.total), action: t.action, status: '1', uuid: this.raw.uuid, resetTime: String(t.total) } : null;
+        return { code: 0, msg: 'request success', result: { timers } };
+      }
       const shape = { ...(this.fx.replies[sig]?.result?.timers?.[0] ?? { timerID: '1', counterTimer: '0', action: 'off', status: 'on', resetTime: '0' }) };
       if (t) {
         for (const k of ['counterTimer', 'counterTime', 'resetTime']) if (k in shape) shape[k] = String(t.total);

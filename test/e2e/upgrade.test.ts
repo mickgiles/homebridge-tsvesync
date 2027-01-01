@@ -19,7 +19,9 @@ interface Legacy {
 const LEGACY: Legacy = fixture('legacy-cache.json');
 
 /** Secondary switches that 1.x users build automations on. */
-const AUTOMATED = ['pet-mode', 'fan-mode', 'auto-mode', 'sleep-mode', 'display', 'timer', 'ventilation-mode'];
+const AUTOMATED = ['pet-mode', 'fan-mode', 'auto-mode', 'sleep-mode', 'display', 'ventilation-mode'];
+/** Secondary switches removed on purpose. Only the tower fan had a timer in 1.x, and real fans reject its commands. */
+const REMOVED = ['timer'];
 
 function legacyAccount(): AuthCloud {
   const cloud = emptyAccount();
@@ -48,18 +50,22 @@ const KEPT = ['Active', 'On', 'RotationSpeed', 'TargetAirPurifierState', 'Target
   'RelativeHumidityDehumidifierThreshold', 'WaterLevel', 'SwingMode', 'RotationDirection', 'CurrentFanState', 'Brightness',
   'ColorTemperature', 'Hue', 'Saturation', 'OutletInUse', 'AirQuality'].map((n) => C[n].UUID as string);
 
-interface Before { a: PlatformAccessory; uuid: string; name: string; primary: Service; kept: [Service, Characteristic][]; others: Service[] }
+interface Before {
+  a: PlatformAccessory; uuid: string; name: string; primary: Service; kept: [Service, Characteristic][]; others: Service[]; removed: Service[];
+}
 
 /** Remember the restored objects. Keeping the same instances is what preserves HomeKit's identifiers. */
 function remember(h: Harness): Before[] {
   return h.cached.map((a) => {
     const primary = primaryOf(a);
-    const others = services(a).filter((s) => s !== primary);
+    const secondary = services(a).filter((s) => s !== primary);
+    const removed = secondary.filter((s) => REMOVED.includes(s.subtype ?? ''));
+    const others = secondary.filter((s) => !removed.includes(s));
     const kept: [Service, Characteristic][] = [
       ...primary.characteristics.filter((c) => KEPT.includes(c.UUID)).map((c): [Service, Characteristic] => [primary, c]),
       ...others.flatMap((s) => s.characteristics.map((c): [Service, Characteristic] => [s, c])),
     ];
-    return { a, uuid: a.UUID, name: a.displayName, primary, kept, others };
+    return { a, uuid: a.UUID, name: a.displayName, primary, kept, others, removed };
   });
 }
 
@@ -72,6 +78,7 @@ function assertAdopted(h: Harness, before: Before[]): void {
     assert.ok(primaryOf(now) === b.primary && b.primary.isPrimaryService, `${b.name} lost its primary service`);
     for (const s of b.others) assert.ok(now.services.includes(s), `${b.name} lost service ${s.subtype || s.constructor.name}`);
     for (const [s, c] of b.kept) assert.ok(s.characteristics.includes(c), `${b.name} lost ${c.displayName}`);
+    for (const s of b.removed) assert.ok(!now.services.includes(s), `${b.name} kept service ${s.subtype}`);
   }
 }
 
@@ -89,7 +96,7 @@ describe('legacy cache fixture', () => {
       assert.ok('details' in a.context.device && 'deviceCategory' in a.context.device, a.displayName);
     }
     const subtypes = new Set(LEGACY.accessories.flatMap((a) => a.services.map((s: Json) => s.subtype)));
-    for (const s of AUTOMATED) assert.ok(subtypes.has(s), `fixture lacks ${s}`);
+    for (const s of [...AUTOMATED, ...REMOVED]) assert.ok(subtypes.has(s), `fixture lacks ${s}`);
   });
 });
 
@@ -161,15 +168,30 @@ describe('upgrade from 1.x', () => {
     assertClean(h);
   });
 
-  test('the fan timer keeps the duration chosen in 1.x', async () => {
-    const h = await upgraded().start();
-    const d = device(h, 'LTF-F422S');
+  test('the fan timer is removed and its saved duration is left alone', async () => {
     const chosen = LEGACY.accessories.find((a) => a.context.fanTimerDuration)!.context.fanTimerDuration;
-    const fan = ctl(h, d);
-    assert.equal(await fan.get('SetDuration', 'timer'), chosen);
-    await fan.set('On', true, 'timer');
+    for (const config of [{}, { extras: { timer: true } }]) {
+      const h = await upgraded({ config }).start();
+      const d = device(h, 'LTF-F422S');
+      assert.equal(ctl(h, d).find('timer'), undefined);
+      assert.deepEqual(d.ops, []);
+      assert.equal(h.get(d).context.fanTimerDuration, chosen);
+      assertClean(h);
+    }
+  });
+
+  test('a timer keeps the duration saved by 1.x', async () => {
+    // 1.x saved it only for the tower fan, so lend that value to a device that still has a timer.
+    const chosen = LEGACY.accessories.find((a) => a.context.fanTimerDuration)!.context.fanTimerDuration;
+    const h = upgraded({ config: { extras: { timer: true } } });
+    const d = device(h, 'LAP-V201S');
+    h.get(d).context.fanTimerDuration = chosen;
+    await h.start();
+    const purifier = ctl(h, d);
+    assert.equal(await purifier.get('SetDuration', 'timer'), chosen);
+    await purifier.set('On', true, 'timer');
     assert.equal(d.timer?.total, chosen);
-    await fan.set('SetDuration', 900, 'timer');
+    await purifier.set('SetDuration', 900, 'timer');
     assert.equal(d.timer?.total, 900);
     const again = await reboot(h);
     assert.equal(await ctl(again, d).get('SetDuration', 'timer'), 900);

@@ -1,6 +1,6 @@
 {
   "name": "homebridge-tsvesync",
-  "version": "2.0.0-beta.1",
+  "version": "2.0.0-beta.2",
   "description": "Homebridge plugin for VeSync devices: Levoit air purifiers, humidifiers, dehumidifiers and fans, Etekcity outlets, switches and bulbs",
   "main": "dist/index.js",
   "scripts": {
@@ -59,7 +59,7 @@
   ],
   "license": "MIT",
   "dependencies": {
-    "tsvesync": "2.0.0-beta.1"
+    "tsvesync": "2.0.0-beta.2"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -23,6 +23,22 @@ interface Settling { from: Set<unknown>; to: Primitive; until: number }
 const UNSETTLED = new Set(['lastUpdateTs', 'connectionStatus', 'activeTime']);
 const isPrimitive = (v: unknown): v is Primitive => v === null || ['string', 'number', 'boolean'].includes(typeof v);
 
+/** A group of related fields with rules for when a status read may release it. */
+export interface SettleGroup {
+  /** The fields settled together. */
+  readonly fields: readonly string[];
+  /**
+   * The one field that decides for the group while it is settling. The other fields keep their
+   * commanded values for as long as this one is held, whatever a read shows for them.
+   */
+  readonly lead?: string;
+  /**
+   * Fields outside the group on which its values depend. While a read still shows an earlier value
+   * for one of them, the group keeps its commanded values whatever that read shows for them.
+   */
+  readonly dependsOn?: readonly string[];
+}
+
 /**
  * Shared connection state for one physical device. Several accessories (a purifier and its
  * air quality sensor) can share a link, so the device is polled once and all traffic is serialized.
@@ -51,9 +67,9 @@ export class DeviceLink<D extends VeSyncBaseDevice = VeSyncBaseDevice> {
   settleMs = 0;
   /**
    * Groups of fields that describe one setting, such as a chosen and a running fan level. When a read
-   * settles any field of a group, the others in that group are released too.
+   * settles any field of a group, the others in that group are released too. A `SettleGroup` narrows that.
    */
-  settleGroups: readonly (readonly string[])[] = [];
+  settleGroups: readonly (readonly string[] | SettleGroup)[] = [];
   private readonly settling = new Map<string, Settling>();
   private settleTimer: NodeJS.Timeout | null = null;
 
@@ -146,6 +162,20 @@ export class DeviceLink<D extends VeSyncBaseDevice = VeSyncBaseDevice> {
       from.add(old);
       this.settling.set(k, { from, to: now, until });
     }
+    // Fields that follow a lead are held along with it, even when the command left them as they were.
+    for (const { fields, lead } of this.groups) {
+      if (lead === undefined || !before.has(lead) || this.fields[lead] === before.get(lead)) continue;
+      for (const k of fields) {
+        const v = this.fields[k];
+        if (k === lead || !isPrimitive(v)) continue;
+        const prev = this.settling.get(k);
+        this.settling.set(k, { from: prev && at < prev.until ? prev.from : new Set<unknown>(), to: v, until });
+      }
+    }
+  }
+
+  private get groups(): SettleGroup[] {
+    return this.settleGroups.map((g) => ('fields' in g ? g : { fields: g }));
   }
 
   /** True while some commanded value has not been confirmed by a status read. */
@@ -154,14 +184,19 @@ export class DeviceLink<D extends VeSyncBaseDevice = VeSyncBaseDevice> {
   private settle(): void {
     const now = Date.now();
     let next = Infinity;
-    for (const group of this.settleGroups) {
-      // A value the field had earlier proves nothing about the others, even if it was commanded again.
-      const moved = group.some((k) => { const h = this.settling.get(k); return h !== undefined && now < h.until && !h.from.has(this.fields[k]); });
-      if (moved) for (const k of group) this.settling.delete(k);
+    const open = (k: string) => { const h = this.settling.get(k); return h !== undefined && now < h.until ? h : undefined; };
+    const stale = (k: string) => { const h = open(k); const v = this.fields[k]; return h !== undefined && v !== h.to && h.from.has(v); };
+    // A value the field had earlier proves nothing about the others, even if it was commanded again.
+    const moved = (k: string) => { const h = open(k); return h !== undefined && !h.from.has(this.fields[k]); };
+    const held = new Set<string>();
+    for (const { fields, lead, dependsOn = [] } of this.groups) {
+      const led = lead !== undefined && open(lead) !== undefined;
+      if (dependsOn.some(stale) || (led && stale(lead))) for (const k of fields) held.add(k);
+      else if ((led ? [lead] : fields).some(moved)) for (const k of fields) this.settling.delete(k);
     }
     for (const [k, h] of this.settling) {
       const v = this.fields[k];
-      if (now < h.until && v !== h.to && h.from.has(v)) {
+      if (now < h.until && (held.has(k) || (v !== h.to && h.from.has(v)))) {
         this.fields[k] = h.to;
         next = Math.min(next, h.until);
       } else this.settling.delete(k);

@@ -3,11 +3,12 @@ import { describe, test } from 'node:test';
 import type { VeSyncOutlet } from 'tsvesync';
 import { accessoriesFor } from '../../src/accessories';
 import { OutletAccessory } from '../../src/accessories/outlet';
-import { DeviceLink } from '../../src/link';
+import { DeviceLink, OFFLINE_PROBE_EVERY } from '../../src/link';
 import {
   C, CODES, type Call, type CloudDevice, Controller, FIXTURES, type Json, type MountOptions, type Mounted, S,
   hap, models, mount, newAccessory, rejectsHap, serialize, testConfig, testLog, watchWarnings,
 } from '../helpers/harness';
+import { AuthCloud, launch, polls, responds } from '../helpers/platform';
 
 const V1 = '/cloud/v1/deviceManaged/';
 const ALL = { extras: true };
@@ -182,6 +183,27 @@ describe('OutletAccessory power', () => {
     await m.report({ connectionStatus: 'online' });
     assert.equal(await m.get('On'), true);
     assert.equal(await m.get(WATTS), 20);
+  });
+
+  test('an offline ESW10 logs no warning', async () => {
+    const cloud = new AuthCloud();
+    const d = cloud.add('ESW10-USA', { connectionStatus: 'offline' });
+    d.failStatus = CODES.offline;
+    const h = await launch({ cloud });
+    await h.next(2 * OFFLINE_PROBE_EVERY);
+    assert.ok(polls(d) >= 3, `polled ${polls(d)} times`);
+    assert.equal(await responds(h.get(d)), false);
+    assert.deepEqual(h.problems, []);
+    assert.ok(h.lines(/error getting details/, 'debug').length >= 3, 'the driver log reaches the platform');
+
+    d.raw.connectionStatus = 'online';
+    d.failStatus = null;
+    await h.next();
+    assert.equal(await responds(h.get(d)), true);
+    d.failStatus = CODES.offline;
+    await h.next(2 * OFFLINE_PROBE_EVERY);
+    assert.equal(await responds(h.get(d)), false);
+    assert.deepEqual(h.problems, []);
   });
 
   test('an unknown power status keeps the last known value', async () => {

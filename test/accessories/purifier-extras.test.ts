@@ -36,6 +36,124 @@ describe('display', () => {
     await m.set('On', true, 'display');
     assert.deepEqual(m.cloud.last.data, { screenEndTime: 200, screenOnType: 2, screenStartTime: 100, screenSwitch: 1 });
   });
+
+  describe('refused by the purifier', () => {
+    const config = only('display');
+    const OFF = 11005000, UNSUPPORTED = 11017000, ASLEEP = 11018000;
+    const refusal = (code: number) => ({ traceId: '1', code: 0, msg: 'request success', result: { traceId: '1', code } });
+    const refuse = (m: Mounted, code: number) => { m.cloud.handler = (c) => (c.op === 'setDisplay' ? refusal(code) : undefined); };
+    const running = { powerSwitch: 1, workMode: 'manual', fanSpeedLevel: 2, manualSpeedLevel: 2, screenSwitch: 1, lightDetectionSwitch: 0 };
+
+    test('a scene that turns the purifier off still succeeds', async () => {
+      const m = await mount('Core300S', { config });
+      refuse(m, OFF);
+      await m.scene(['Active', 0], ['On', false, 'display']);
+      assert.deepEqual(m.cloud.ops, ['setSwitch', 'setDisplay']);
+      assert.equal(m.cached('Active'), 0);
+      assert.equal(m.state.displaySetStatus, 'on');
+      assert.equal(m.cached('On', 'display'), true, 'the switch shows the unchanged setting');
+      assert.equal(m.log.text('warn'), '');
+      assert.match(m.log.text('debug'), /Display change ignored \[11005000\]/);
+    });
+
+    test('a scene that selects sleep still succeeds', async () => {
+      const m = await mount('LAP-C511S', { config, status: running });
+      refuse(m, ASLEEP);
+      await m.scene(['Active', 1], ['RotationSpeed', 20], ['TargetAirPurifierState', 0], ['On', false, 'display']);
+      assert.deepEqual(m.cloud.ops, ['setSwitch', 'setPurifierMode', 'setDisplay']);
+      assert.equal(m.state.mode, 'sleep');
+      assert.equal(m.cached('RotationSpeed'), 20);
+      assert.equal(await m.get('On', 'display'), true);
+      assert.equal(m.link.isSettling, true);
+      assert.equal(m.log.text('warn'), '');
+    });
+
+    test('is ignored while off or asleep, whatever the code', async () => {
+      for (const status of [{ powerSwitch: 0 }, { workMode: 'sleep' }, { workMode: 'sleep', lightDetectionSwitch: 1 }]) {
+        for (const code of [ASLEEP, UNSUPPORTED, CODES.rejected]) {
+          const m = await mount('LAP-V102S', { config, status: { ...running, ...status } });
+          refuse(m, code);
+          await m.set('On', false, 'display');
+          assert.deepEqual(m.cloud.ops, ['setDisplay']);
+          assert.equal(m.cached('On', 'display'), true);
+          assert.equal(m.link.isSettling, false, 'nothing to hold');
+          assert.equal(m.log.text('warn'), '');
+        }
+      }
+    });
+
+    test('is ignored when the purifier turns out to be off', async () => {
+      const m = await mount('Core300S', { config });
+      refuse(m, OFF);
+      await m.set('On', false, 'display');
+      assert.equal(m.cached('On', 'display'), true);
+      assert.equal(m.log.text('warn'), '');
+    });
+
+    test('fails in any other running state', async () => {
+      for (const workMode of ['manual', 'auto', 'pet']) {
+        const m = await mount('LAP-V201S', { config, status: { ...running, workMode } });
+        refuse(m, ASLEEP);
+        await rejectsHap(m.set('On', false, 'display'));
+        assert.match(m.log.text('warn'), /Failed to set display.*11018000/);
+      }
+      const m = await mount('LAP-C511S', { config, status: { ...running, workMode: 'sleep' } });
+      refuse(m, ASLEEP);
+      await rejectsHap(m.scene(['RotationSpeed', 80], ['On', false, 'display']));
+      assert.equal(m.state.mode, 'manual', 'judged by the state the scene leaves');
+    });
+
+    test('other failures are reported while off or asleep', async () => {
+      for (const status of [{ enabled: false }, { mode: 'sleep' }]) {
+        for (const failure of [CODES.rejected, CODES.server, OFF, 'network'] as const) {
+          const m = await mount('Core300S', { config, status });
+          m.cloud.failCommands = failure;
+          await rejectsHap(m.set('On', false, 'display'));
+          assert.match(m.log.text('warn'), /Failed to set display/);
+        }
+      }
+    });
+
+    test('an earlier refusal does not excuse a command the driver declined', async () => {
+      const m = await mount('LAP-P501S', { config, status: { powerSwitch: 0, screenSwitch: 0 } });
+      refuse(m, OFF);
+      await m.set('On', false, 'display');
+      m.patch({ displayOnType: null });
+      m.cloud.clear();
+      await rejectsHap(m.set('On', true, 'display'));
+      assert.deepEqual(m.cloud.ops, []);
+    });
+
+    test('explains that light detection is in control', async () => {
+      const m = await mount('LAP-V102S', { config: { extras: { display: true, settings: true } }, status: { ...running, lightDetectionSwitch: 1 } });
+      refuse(m, UNSUPPORTED);
+      await rejectsHap(m.set('On', false, 'display'));
+      assert.deepEqual(m.log.lines.filter((l) => l.level === 'warn').map((l) => l.msg),
+        ['Failed to set display: light detection controls the display. Turn light detection off to change it [11017000]']);
+      assert.equal(m.cached('On', 'display'), true);
+      m.cloud.handler = null;
+      await m.set('On', false, 'light-detection');
+      await m.set('On', false, 'display');
+      assert.deepEqual(sent(m).slice(1), [['setLightDetection', { lightDetectionSwitch: 0 }], ['setDisplay', { screenSwitch: 0 }]]);
+      assert.equal(m.cached('On', 'display'), false);
+    });
+
+    test('blames light detection only for its own refusal', async () => {
+      const cases: [string, Json, number][] = [
+        ['LAP-V102S', { ...running, lightDetectionSwitch: 0 }, UNSUPPORTED],
+        ['LAP-V102S', { ...running, lightDetectionSwitch: 1 }, CODES.rejected],
+        ['Core300S', {}, UNSUPPORTED],
+      ];
+      for (const [model, status, code] of cases) {
+        const m = await mount(model, { config, status });
+        if (model === 'Core300S') m.patch({ lightDetectionSwitch: 'on' });
+        refuse(m, code);
+        await rejectsHap(m.set('On', false, 'display'));
+        assert.match(m.log.text('warn'), new RegExp(`Failed to set display.*${code}`));
+        assert.doesNotMatch(m.log.text(), /light detection/);
+      }
+    });
+  });
 });
 
 describe('timer', () => {
@@ -304,14 +422,21 @@ describe('settings', () => {
   const clean = (autoCleanState: number, autoCleanRemainTime: number) =>
     ({ autoCleanPreference: { autoCleanState, autoCleanRemainTime, autoCleanTotalTime: 720 } });
 
-  test('light detection', async () => {
-    const m = await mount('LAP-V201S', { config });
-    assert.equal(await m.get('On', 'light-detection'), false);
-    await m.set('On', true, 'light-detection');
-    assert.deepEqual(sent(m), [['setLightDetection', { lightDetectionSwitch: 1 }]]);
-    m.patch({ lightDetectionSwitch: 'unknown' });
-    assert.equal(await m.get('On', 'light-detection'), true);
-    assert.equal((await mount('LAP-V102S', { config })).find('light-detection'), undefined);
+  for (const model of ['LAP-V102S', 'LAP-V201S']) {
+    test(`${model} light detection`, async () => {
+      const m = await mount(model, { config });
+      assert.equal(m.svc('light-detection').displayName, 'Light Detection');
+      assert.equal(await m.get('On', 'light-detection'), false);
+      await m.set('On', true, 'light-detection');
+      assert.deepEqual(sent(m), [['setLightDetection', { lightDetectionSwitch: 1 }]]);
+      assert.equal(m.state.lightDetectionSwitch, 'on');
+      m.patch({ lightDetectionSwitch: 'unknown' });
+      assert.equal(await m.get('On', 'light-detection'), true);
+    });
+  }
+
+  test('no light detection on models without it', async () => {
+    for (const model of ['LAP-P201S', 'LAP-B851S-WUS', 'Core300S']) assert.equal((await mount(model, { config })).find('light-detection'), undefined, model);
   });
 
   test('buzzer is on while beeping', async () => {

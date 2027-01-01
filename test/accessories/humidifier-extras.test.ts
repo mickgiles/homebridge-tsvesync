@@ -57,7 +57,7 @@ describe('default controls', () => {
     const cases: [string, string, string[]][] = [
       ['Classic300S', 'display', ['display']], ['Classic300S', 'timer', ['timer']], ['Classic300S', 'modes', ['sleep-mode']],
       ['Classic300S', 'settings', ['auto-stop']], ['LUH-O451S-WUS', 'warmMist', ['warm-mist']], ['LEH-S601S', 'settings', ['auto-stop', 'drying-mode']],
-      ['LEH-S601S', 'timer', []], ['LUH-A603S-WUS', 'settings', []],
+      ['LEH-S601S', 'timer', []], ['LUH-A602S-WUS', 'settings', []], ['LUH-A603S-WUS', 'settings', []],
     ];
     for (const [model, extra, want] of cases) {
       const base = (await mount(model)).services.length;

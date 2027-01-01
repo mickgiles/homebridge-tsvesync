@@ -208,7 +208,7 @@ export class LightAccessory extends BaseAccessory<VeSyncBulb | VeSyncSwitch, Wri
     const tint = this.completeColor(hue, saturation);
     await this.cmd('set color', bulb.setHsv(tint.hue, tint.saturation, this.levelFor(level)));
     this.tint.remember(tint, this.seen);
-    // Bulbs that keep brightness apart from the HSV value may not have taken it from the color.
+    // Fallback: the color command carries the level, but a bulb may still report another one afterwards.
     if (level !== undefined && this.level !== level) await this.setLevel(level);
   }
 

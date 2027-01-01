@@ -14,7 +14,8 @@ const USAGE = `Usage:
   ${PLUGIN_NAME} login [--storage <homebridge dir>]
       Sign in to VeSync with the account from Homebridge's config.json, complete
       two-factor authentication, trust this device and save the session.
-      A running Homebridge picks the session up without a restart.
+      If the Homebridge log asked for this command, the plugin picks the
+      session up without a restart. Otherwise restart Homebridge afterwards.
       --storage <dir>   Homebridge storage directory (default: ~/.homebridge,
                         then /var/lib/homebridge and /homebridge).
 
@@ -166,7 +167,8 @@ async function login(storage: string, io: CliIO): Promise<number> {
   }
   fixOwner(storage, file, io);
   if (code !== 0) io.err('The session was saved anyway. VeSync may ask for verification again when it expires.');
-  io.out('Homebridge will pick up the session within a few seconds. No restart is needed.');
+  // The plugin watches the session file only while it waits for two-factor sign-in.
+  io.out('If the Homebridge log asked for this command, the plugin connects within a few seconds. Otherwise restart Homebridge.');
   return 0;
 }
 

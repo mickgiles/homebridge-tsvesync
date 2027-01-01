@@ -67,6 +67,10 @@ export class FanAccessory extends BaseAccessory<VeSyncFanBase, Writes> {
     return levelToPercent(this.level, this.levels) ?? this.lastSpeed;
   }
 
+  private get oscillates(): boolean {
+    return this.supports('oscillation') || this.supports('horizontalOscillation') || this.supports('verticalOscillation');
+  }
+
   private get swinging(): boolean | null {
     const s = this.device.state;
     return flag(this.supports('horizontalOscillation') ? s.horizontalOscillationStatus : setting(s.oscillationSetStatus, s.oscillationStatus));
@@ -119,7 +123,7 @@ export class FanAccessory extends BaseAccessory<VeSyncFanBase, Writes> {
       this.addSwitch('Vertical Oscillation', 'vertical-oscillation', () => flag(s.verticalOscillationStatus), { write: (on) => ({ vertical: on }) });
     }
     this.addDisplay(() => setting(s.displaySetStatus, s.displayStatus), (on) => d.toggleDisplay(on), true);
-    this.addTimer(true);
+    this.addTimer();
     if (this.supports('mute') && this.extra('settings')) {
       this.addSwitch('Mute', 'mute', () => flag(setting(s.muteSetStatus, s.muteStatus)), { set: (on) => this.cmd('set mute', d.toggleMute(on)) });
     }
@@ -199,7 +203,8 @@ export class FanAccessory extends BaseAccessory<VeSyncFanBase, Writes> {
     } finally {
       this.lastSpeed = this.speed;
       // The driver cannot know the speed, or the side effects on oscillation, that a new mode or power-on brings.
-      const stale = d.state.fanSetLevel === null || this.level === null;
+      // Turbo starts oscillation on tower fans, and some turn it back on whenever they power on.
+      const stale = this.oscillates || d.state.fanSetLevel === null || this.level === null;
       if (d.isOn && stale && (!wasOn || changesMode)) this.pollSoon();
     }
     return false;

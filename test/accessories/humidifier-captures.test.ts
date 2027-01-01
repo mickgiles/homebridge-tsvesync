@@ -187,3 +187,98 @@ describe('captured sequences', () => {
     assert.deepEqual(ops(m), [['setHumidityMode', { mode: 'auto' }], ['setTargetHumidity', { target_humidity: 55 }]]);
   });
 });
+
+describe('pause estimate from captured readings', () => {
+  const open = (model: string, status: Json, deviceType?: string): Promise<Mounted> => mount(model, {
+    config: { extras: { settings: true } },
+    raw: deviceType ? { deviceType } : {},
+    prepare: (c) => { c.details!.result.result = structuredClone(status); },
+  });
+  /** The state shown right after `act` and again after a status read that predates it. */
+  async function after(m: Mounted, act: () => Promise<void>): Promise<number> {
+    m.link.pollLater = () => {};
+    await act();
+    const now = m.cached(STATE);
+    await m.report();
+    assert.equal(await m.get(STATE), now, 'after a stale read');
+    return now;
+  }
+  const target = (t: number) => ['setTargetHumidity', { target_humidity: t }];
+  const classic = (v: Json, t: number): Json => ({
+    enabled: true, mist_virtual_level: 1, mist_level: 1, mode: 'auto', water_lacks: false, water_tank_lifted: false, humidity_high: false,
+    display: true, automatic_stop_reach_target: false, night_light_brightness: 0, ...v,
+    configuration: { auto_target_humidity: t, display: true, automatic_stop: true },
+  });
+
+  // These two come from the unit's serial link and are written in the shape of a cloud status.
+  test('Classic 300S switched on inside its band mists (tuct/levoit session3)', async () => {
+    const m = await open('Classic300S', classic({ enabled: false, humidity: 48, mist_virtual_level: 0, mist_level: 0 }, 45));
+    assert.equal(await after(m, () => m.set('Active', 1)), HUMIDIFYING);
+    assert.deepEqual(ops(m), [['setSwitch', { enabled: true, id: 0 }]]);
+    await m.report({ enabled: true });
+    await expect(m, { [STATE]: HUMIDIFYING });
+  });
+
+  test('Classic 300S stops and resumes across its band (tuct/levoit session5)', async () => {
+    const m = await open('Classic300S', classic({ mode: 'manual', humidity: 55, mist_virtual_level: 9, mist_level: 3 }, 45));
+    assert.equal(await after(m, () => m.set(TARGET, 1)), IDLE);
+    await m.report({ mode: 'auto', humidity: 58, automatic_stop_reach_target: true, mist_virtual_level: 0, mist_level: 0 });
+    assert.equal(await after(m, () => m.set(THRESHOLD, 66)), HUMIDIFYING);
+    assert.deepEqual(ops(m), [['setHumidityMode', { mode: 'auto' }], target(66)]);
+  });
+
+  test('Dual 200S misting above its target keeps on when asked for more (homebridge-levoit-humidifiers #44)', async () => {
+    const m = await open('LUH-D301S-WUSR', {
+      enabled: true, mist_virtual_level: 1, mist_level: 1, mode: 'auto', water_lacks: false, water_tank_lifted: false, humidity: 42,
+      humidity_high: false, display: true, automatic_stop_reach_target: false,
+      configuration: { auto_target_humidity: 40, display: true, automatic_stop: true }, extension: { schedule_count: 0, timer_remain: 0 },
+      rgbNightLight: { action: 'on', colorMode: 'color', speed: 0, brightness: 91, red: 20, green: 232, blue: 181, colorSliderLocation: 89 },
+    });
+    await expect(m, main(1, HUMIDIFYING, 1, 42, 40, 50));
+    assert.equal(await after(m, () => m.set(THRESHOLD, 41)), HUMIDIFYING);
+    assert.deepEqual(ops(m), [target(41)]);
+  });
+
+  test('Dual 200S paused below its target stays paused when asked for less (pyvesync #95)', async () => {
+    const m = await open('Dual200S', {
+      enabled: true, mist_virtual_level: 1, mist_level: 1, mode: 'auto', water_lacks: false, water_tank_lifted: false, humidity: 54,
+      humidity_high: false, display: false, automatic_stop_reach_target: true,
+      configuration: { auto_target_humidity: 58, display: false, automatic_stop: true }, extension: { schedule_count: 0, timer_remain: 0 },
+    });
+    await expect(m, main(1, IDLE, 1, 54, 58, 50));
+    assert.equal(await after(m, () => m.scene(['Active', 1], [TARGET, 1], [THRESHOLD, 58])), IDLE);
+    assert.equal(await after(m, () => m.set(THRESHOLD, 57)), IDLE);
+    assert.deepEqual(ops(m), [['setSwitch', { enabled: true, id: 0 }], target(58), target(57)]);
+    assert.equal(await after(m, () => m.set(THRESHOLD, 60)), HUMIDIFYING);
+  });
+
+  test('Dual 200S paused at the lower edge of its band (homebridge-levoit-humidifiers #43)', async () => {
+    const m = await open('LUH-D301S-WUSR', {
+      enabled: true, mist_virtual_level: 1, mist_level: 1, mode: 'auto', water_lacks: false, water_tank_lifted: false, humidity: 35,
+      humidity_high: false, display: true, automatic_stop_reach_target: true,
+      configuration: { auto_target_humidity: 40, display: true, automatic_stop: true }, extension: { schedule_count: 0, timer_remain: 0 },
+      rgbNightLight: { action: 'off', colorMode: 'marquee', speed: 0, brightness: 91, red: 255, green: 255, blue: 255, colorSliderLocation: 61 },
+    });
+    assert.equal(await after(m, () => m.scene(['Active', 1], [TARGET, 1], [THRESHOLD, 40])), IDLE);
+    assert.equal(await after(m, () => m.set(THRESHOLD, 39)), IDLE);
+    assert.equal(await after(m, () => m.set(THRESHOLD, 45)), HUMIDIFYING);
+  });
+
+  test('LV600S paused just below its target (home-assistant/core #157210)', async () => {
+    // Recorded as pyvesync state. The unit reports no auto stop setting.
+    const status = {
+      enabled: true, mist_virtual_level: 9, mist_level: 3, mode: 'humidity', water_lacks: false, water_tank_lifted: false, humidity: 68,
+      humidity_high: false, display: false, warm_enabled: false, warm_level: 0, automatic_stop_reach_target: true,
+      configuration: { auto_target_humidity: 70, display: false },
+    };
+    const m = await open('LUH-A602S-WUS', status, 'LUH-A602S-WEUR');
+    await expect(m, main(1, IDLE, 1, 68, 70, 100));
+    assert.equal(m.find('auto-stop'), undefined);
+    assert.equal(await after(m, () => m.set(THRESHOLD, 60)), IDLE);
+    assert.deepEqual(ops(m), [target(60)]);
+    assert.equal(await after(m, () => m.set(THRESHOLD, 75)), HUMIDIFYING);
+
+    const other = await mount('LUH-A603S-WUS', { status: { workMode: 'humidity', humidity: 68, targetHumidity: 70, autoStopState: 1 } });
+    assert.equal(await after(other, () => other.set(THRESHOLD, 69)), IDLE);
+  });
+});

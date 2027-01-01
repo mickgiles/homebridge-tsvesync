@@ -331,7 +331,7 @@ describe('parseConfig extras', () => {
     const warn = log.text('warn');
     assert.match(warn, /unknown extras\.turbo/);
     assert.match(warn, /unknown extras\.toString/);
-    assert.match(warn, /extras\.timer: expected "default", "on", "off", true or false/);
+    assert.match(warn, /extras\.timer: expected "default", "on" or "off"$/m);
     for (const v of ['', 'maybe', 1, 0, {}, ['on'], 'constructor']) {
       const r = parse({ extras: { timer: v } });
       assert.deepEqual(r.config.extras, {});
